@@ -35,6 +35,14 @@ public class SheetData
     public bool IsCalculator = false;
     public bool IsPicker = false;
     public int PickedColor = ColorWhite();
+    public List<int> PickerHistory = new List<int>();
+    public void AddPickerSample(Color color)
+    {
+        PickedColor = color.ToArgb();
+        if (PickerHistory == null) PickerHistory = new List<int>();
+        PickerHistory.Insert(0, PickedColor);
+        if (PickerHistory.Count > 20) PickerHistory.RemoveRange(20, PickerHistory.Count - 20);
+    }
     static int ColorWhite() { return Color.White.ToArgb(); }
     public string CalcResult = "";
     public string FontName = "Segoe UI";
@@ -161,6 +169,21 @@ public class SheetManager : ApplicationContext
     public void NewPicker(SheetData parent) { NewLeaf(parent, false, true); }
     void NewLeaf(SheetData parent, bool calculator, bool picker)
     {
+        if (calculator || picker)
+        {
+            SheetData lastClosed = null, lastOpen = null;
+            foreach (SheetData item in Data)
+            {
+                if (item.IsCalculator != calculator || item.IsPicker != picker) continue;
+                if (item.Closed)
+                {
+                    if (lastClosed == null || item.ClosedAt > lastClosed.ClosedAt) lastClosed = item;
+                }
+                else lastOpen = item;
+            }
+            if (lastClosed != null) { Open(lastClosed); return; }
+            if (lastOpen != null) parent = lastOpen;
+        }
         SheetData d = new SheetData();
         if (parent != null)
         {
@@ -173,7 +196,7 @@ public class SheetManager : ApplicationContext
         d.IsCalculator = calculator;
         d.IsPicker = picker;
         if (calculator) { d.W = Math.Max(240, d.W); d.H = Math.Max(285, d.H); }
-        if (picker) { d.W = 220; d.H = 90; }
+        if (picker) { d.W = Math.Max(265, d.W); d.H = Math.Max(200, d.H); }
         Data.Add(d); Open(d); Save();
     }
     public void Open(SheetData d)
@@ -372,7 +395,7 @@ public class Sheet : Form
         editor.DetectUrls = false; editor.AcceptsTab = true;
         editor.Text = d.IsCalculator || d.IsPicker ? "" : (d.Text ?? "");
         if (d.IsCalculator) calculator = new CalculatorPane(d, manager.QueueSave, delegate(bool selection) { CopyText(selection); });
-        if (d.IsPicker) picker = new PickerPane(d, SelectScreenColor, delegate { CopyText(false); });
+        if (d.IsPicker) picker = new PickerPane(d, SelectScreenColor, manager.Save);
         button.Click += ShowMenu;
         minimize.Click += delegate
         {
@@ -527,17 +550,16 @@ public class Sheet : Form
         if (picker == null) return;
         try
         {
-            Hide();
             Color chosen;
-            if (ScreenPicker.TryPick(out chosen))
+            if (ScreenPicker.TryPick(picker, out chosen))
             {
-                data.PickedColor = chosen.ToArgb();
+                data.AddPickerSample(chosen);
                 picker.RefreshColor();
                 manager.Save();
             }
         }
         catch (Exception ex) { MessageBox.Show("Не удалось выбрать цвет: " + ex.Message, "Picker"); }
-        finally { if (!IsDisposed) { Show(); Activate(); } }
+        finally { if (!IsDisposed) picker.RefreshColor(); }
     }
     void PickColor(bool paper)
     {
@@ -614,89 +636,156 @@ public class Sheet : Form
 public sealed class PickerPane : Panel
 {
     readonly SheetData data;
+    readonly Action pick;
+    readonly Func<bool> save;
     readonly Button swatch = new Button();
-    readonly Button hex = new Button();
+    readonly Button hex = new Button(), rgb = new Button(), cmyk = new Button();
+    readonly Button clear = new Button();
+    readonly List<Button> samples = new List<Button>();
     readonly ToolTip hint = new ToolTip();
 
-    public PickerPane(SheetData sheet, Action pick, Action copy)
+    public PickerPane(SheetData sheet, Action pick, Func<bool> save)
     {
-        data = sheet;
-        swatch.FlatStyle = FlatStyle.Flat;
+        data = sheet; this.pick = pick; this.save = save;
+        if (data.PickerHistory == null) data.PickerHistory = new List<int>();
+        if (data.PickerHistory.Count > 20) data.PickerHistory.RemoveRange(20, data.PickerHistory.Count - 20);
+        Configure(swatch, "Взять пробу", delegate { this.pick(); });
+        Configure(hex, "Копировать HEX", delegate { Copy(HexCode(Color.FromArgb(data.PickedColor)), hex); });
+        Configure(rgb, "Копировать RGB", delegate { Copy(RgbCode(Color.FromArgb(data.PickedColor)), rgb); });
+        Configure(cmyk, "Копировать CMYK", delegate { Copy(CmykCode(Color.FromArgb(data.PickedColor)), cmyk); });
+        Configure(clear, "Очистить историю", delegate
+        {
+            data.PickerHistory.Clear(); RefreshColor(); this.save();
+        });
+        clear.Text = "Очистить";
+        swatch.Text = "";
         swatch.FlatAppearance.BorderSize = 1;
-        swatch.UseVisualStyleBackColor = false;
-        swatch.Cursor = Cursors.Hand;
-        swatch.AccessibleName = "Выбрать цвет на экране";
-        swatch.Click += delegate { pick(); };
-        hint.SetToolTip(swatch, "Выбрать цвет на экране (Esc — отмена)");
-        hex.FlatStyle = FlatStyle.Flat;
-        hex.FlatAppearance.BorderSize = 0;
-        hex.UseVisualStyleBackColor = false;
-        hex.TextAlign = ContentAlignment.MiddleLeft;
-        hex.Padding = new Padding(3, 0, 0, 0);
-        hex.Cursor = Cursors.Hand;
-        hex.AccessibleName = "Копировать HEX";
-        hex.Click += delegate { copy(); };
-        hint.SetToolTip(hex, "Копировать HEX");
-        Controls.Add(swatch); Controls.Add(hex);
+        for (int i = 0; i < 20; i++)
+        {
+            Button button = new Button();
+            int index = i;
+            Configure(button, "Проба " + (i + 1), delegate
+            {
+                if (index >= data.PickerHistory.Count) return;
+                data.PickedColor = data.PickerHistory[index]; RefreshColor(); this.save();
+            });
+            button.FlatAppearance.BorderSize = 1;
+            samples.Add(button);
+        }
         Resize += delegate { Arrange(); };
         Disposed += delegate { hint.Dispose(); };
         RefreshColor();
     }
 
+    void Configure(Button b, string title, Action action)
+    {
+        b.FlatStyle = FlatStyle.Flat; b.FlatAppearance.BorderSize = 0;
+        b.UseVisualStyleBackColor = false; b.Cursor = Cursors.Hand;
+        b.TabStop = false; b.AccessibleName = title; b.TextAlign = ContentAlignment.MiddleLeft;
+        b.Click += delegate { action(); };
+        hint.SetToolTip(b, title); Controls.Add(b);
+    }
+
+    void Copy(string value, Control target)
+    {
+        try { Clipboard.SetText(value); hint.Show("Скопировано", target, 0, target.Height, 800); }
+        catch { hint.Show("Буфер обмена занят", target, 0, target.Height, 800); }
+    }
+
+    public IntPtr SwatchHandle { get { return swatch.Handle; } }
     public static string HexCode(Color color)
     {
         return String.Format(CultureInfo.InvariantCulture, "#{0:X2}{1:X2}{2:X2}", color.R, color.G, color.B);
     }
-
+    public static string RgbCode(Color c)
+    {
+        return String.Format(CultureInfo.InvariantCulture, "{0}, {1}, {2}", c.R, c.G, c.B);
+    }
+    public static string CmykCode(Color c)
+    {
+        double r = c.R / 255.0, g = c.G / 255.0, b = c.B / 255.0;
+        double k = 1 - Math.Max(r, Math.Max(g, b));
+        if (k >= 1) return "0, 0, 0, 100";
+        return String.Format(CultureInfo.InvariantCulture, "{0:F0}, {1:F0}, {2:F0}, {3:F0}",
+            100 * (1-r-k)/(1-k), 100 * (1-g-k)/(1-k), 100 * (1-b-k)/(1-k), 100 * k);
+    }
+    int RowHeight { get { return Math.Max(23, TextRenderer.MeasureText("M", hex.Font).Height + 4); } }
     public Size MinimumLeafSize
     {
-        get
-        {
-            int side = Math.Max(34, TextRenderer.MeasureText("M", hex.Font).Height + 8);
-            int textWidth = TextRenderer.MeasureText("#FFFFFF", hex.Font).Width + 18;
-            return new Size(Math.Max(160, side + textWidth + 26), Math.Max(82, side + 38));
-        }
+        get { return new Size(Math.Max(265, TextRenderer.MeasureText("CMYK 100, 100, 100, 100", hex.Font).Width + 82), RowHeight * 4 + 84); }
     }
 
     void Arrange()
     {
-        int side = Math.Max(20, Math.Min(Math.Max(34, TextRenderer.MeasureText("M", hex.Font).Height + 8), ClientSize.Height - 4));
-        int top = Math.Max(0, (ClientSize.Height - side) / 2);
-        swatch.Bounds = new Rectangle(3, top, side, side);
-        hex.Bounds = new Rectangle(side + 10, top, Math.Max(16, ClientSize.Width - side - 10), side);
+        int row = RowHeight;
+        int side = Math.Min(62, Math.Max(40, row * 2));
+        swatch.Bounds = new Rectangle(2, 2, side, row * 3 - 4);
+        int x = side + 5, w = Math.Max(5, ClientSize.Width - x);
+        hex.Bounds = new Rectangle(x, 0, w, row);
+        rgb.Bounds = new Rectangle(x, row, w, row);
+        cmyk.Bounds = new Rectangle(x, row * 2, w, row);
+        clear.Bounds = new Rectangle(1, row * 3, ClientSize.Width - 2, row);
+        int cell = Math.Max(1, (ClientSize.Width - 2) / 10);
+        int h = Math.Max(18, Math.Min(30, (ClientSize.Height - row * 4 - 4) / 2));
+        for (int i = 0; i < samples.Count; i++)
+            samples[i].Bounds = new Rectangle(1 + i % 10 * cell, row * 4 + i / 10 * h, Math.Max(1, cell - 2), h - 2);
     }
 
     public void ApplyStyle(Color paper, Color ink, Font font)
     {
-        BackColor = paper;
-        hex.BackColor = paper; hex.ForeColor = ink; hex.Font = font;
-        hex.FlatAppearance.MouseOverBackColor = paper;
-        hex.FlatAppearance.MouseDownBackColor = paper;
-        swatch.FlatAppearance.BorderColor = ink;
-        RefreshColor();
-        Arrange();
+        BackColor = paper; ForeColor = ink;
+        foreach (Control c in Controls)
+        {
+            Button btn = (Button)c; btn.BackColor = paper; btn.ForeColor = ink; btn.Font = font;
+            btn.FlatAppearance.MouseOverBackColor = paper; btn.FlatAppearance.MouseDownBackColor = paper;
+            btn.FlatAppearance.BorderColor = ink;
+        }
+        RefreshColor(); Arrange();
     }
-
+    void SetSwatch(Button b, Color c)
+    {
+        b.BackColor = c; b.FlatAppearance.MouseOverBackColor = c; b.FlatAppearance.MouseDownBackColor = c;
+    }
     public void RefreshColor()
     {
         Color color = Color.FromArgb(data.PickedColor);
-        swatch.BackColor = color;
-        swatch.FlatAppearance.MouseOverBackColor = color;
-        swatch.FlatAppearance.MouseDownBackColor = color;
+        SetSwatch(swatch, color);
         hex.Text = HexCode(color);
-        swatch.Invalidate(); hex.Invalidate();
+        rgb.Text = "RGB " + RgbCode(color);
+        cmyk.Text = "CMYK " + CmykCode(color);
+        for (int i = 0; i < samples.Count; i++)
+        {
+            bool exists = i < data.PickerHistory.Count;
+            samples[i].Enabled = exists;
+            Color c = exists ? Color.FromArgb(data.PickerHistory[i]) : BackColor;
+            SetSwatch(samples[i], c);
+            samples[i].FlatAppearance.BorderColor = exists && c.ToArgb() == data.PickedColor ? ForeColor : BackColor;
+            hint.SetToolTip(samples[i], exists ? HexCode(c) : "Нет пробы");
+        }
+        Invalidate();
     }
 }
 
 sealed class ScreenPicker : Form
 {
     readonly Bitmap image;
+    readonly Rectangle swatch;
+    readonly Rectangle screenArea;
+    readonly Rectangle ownerArea;
+    Point pixel;
+    bool hasPixel;
     Color selected;
+    [StructLayout(LayoutKind.Sequential)] struct NativeRect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out NativeRect rect);
     [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
-    [DllImport("dwmapi.dll")] static extern int DwmFlush();
+    static Rectangle WindowRect(IntPtr handle)
+    {
+        NativeRect r;
+        return GetWindowRect(handle, out r) ? Rectangle.FromLTRB(r.Left,r.Top,r.Right,r.Bottom) : Rectangle.Empty;
+    }
 
-    public static bool TryPick(out Color result)
+    public static bool TryPick(PickerPane pane, out Color result)
     {
         result = Color.Empty;
         IntPtr previous = IntPtr.Zero;
@@ -704,18 +793,16 @@ sealed class ScreenPicker : Form
         {
             try { previous = SetThreadDpiAwarenessContext(new IntPtr(-4)); }
             catch (EntryPointNotFoundException) { }
-            try { DwmFlush(); }
-            catch (DllNotFoundException) { }
-            catch (EntryPointNotFoundException) { }
-            Thread.Sleep(70);
             Rectangle area = new Rectangle(GetSystemMetrics(76), GetSystemMetrics(77), GetSystemMetrics(78), GetSystemMetrics(79));
             if (area.Width <= 0 || area.Height <= 0 || (long)area.Width * area.Height > 100000000)
                 throw new InvalidOperationException("Слишком большая область экрана.");
+            Rectangle preview = WindowRect(pane.SwatchHandle), owner = WindowRect(pane.FindForm().Handle);
+            preview.Offset(-area.X,-area.Y); owner.Offset(-area.X,-area.Y);
             using (Bitmap capture = new Bitmap(area.Width, area.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
             {
                 using (Graphics g = Graphics.FromImage(capture))
                     g.CopyFromScreen(area.Location, Point.Empty, area.Size, CopyPixelOperation.SourceCopy);
-                using (ScreenPicker overlay = new ScreenPicker(area, capture))
+                using (ScreenPicker overlay = new ScreenPicker(area, capture, preview, owner))
                 {
                     if (overlay.ShowDialog() != DialogResult.OK) return false;
                     result = overlay.selected;
@@ -723,57 +810,102 @@ sealed class ScreenPicker : Form
                 }
             }
         }
-        finally
-        {
-            if (previous != IntPtr.Zero) SetThreadDpiAwarenessContext(previous);
-        }
+        finally { if (previous != IntPtr.Zero) SetThreadDpiAwarenessContext(previous); }
     }
 
-    ScreenPicker(Rectangle area, Bitmap capture)
+    ScreenPicker(Rectangle area, Bitmap capture, Rectangle preview, Rectangle owner)
     {
-        image = capture;
+        image = capture; swatch = preview; screenArea = area; ownerArea = owner;
         Text = "Picker — нажмите на цвет; Esc для отмены";
-        AutoScaleMode = AutoScaleMode.None;
-        FormBorderStyle = FormBorderStyle.None;
-        StartPosition = FormStartPosition.Manual;
-        ShowInTaskbar = false;
-        TopMost = true;
-        KeyPreview = true;
-        DoubleBuffered = true;
-        Cursor = Cursors.Cross;
-        Bounds = area;
+        AutoScaleMode = AutoScaleMode.None; FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.Manual; ShowInTaskbar = false; TopMost = true;
+        KeyPreview = true; DoubleBuffered = true; Cursor = Cursors.Cross; Bounds = area;
         KeyDown += delegate(object sender, KeyEventArgs e)
-        {
-            if (e.KeyCode == Keys.Escape) { DialogResult = DialogResult.Cancel; Close(); }
-        };
+        { if (e.KeyCode == Keys.Escape) { DialogResult = DialogResult.Cancel; Close(); } };
+        Shown += delegate { Track(PointToClient(Cursor.Position)); };
+        MouseMove += delegate(object sender, MouseEventArgs e) { Track(e.Location); };
         MouseDown += delegate(object sender, MouseEventArgs e)
         {
             if (e.Button == MouseButtons.Right) { DialogResult = DialogResult.Cancel; Close(); return; }
             if (e.Button != MouseButtons.Left) return;
-            int x = Math.Max(0, Math.Min(image.Width - 1, (int)((long)e.X * image.Width / Math.Max(1, ClientSize.Width))));
-            int y = Math.Max(0, Math.Min(image.Height - 1, (int)((long)e.Y * image.Height / Math.Max(1, ClientSize.Height))));
-            Color pixel = image.GetPixel(x, y);
-            selected = Color.FromArgb(pixel.R, pixel.G, pixel.B);
-            DialogResult = DialogResult.OK;
-            Close();
+            Point p = ToPixel(e.Location);
+            if (ownerArea.Contains(p)) return;
+            selected = image.GetPixel(p.X, p.Y);
+            DialogResult = DialogResult.OK; Close();
         };
     }
 
-    protected override void OnPaintBackground(PaintEventArgs e)
+    Point ToPixel(Point p)
     {
-        // Frozen screen capture is painted in one pass below.
+        return new Point(
+            Math.Max(0, Math.Min(image.Width - 1, (int)((long)p.X * image.Width / Math.Max(1, ClientSize.Width)))),
+            Math.Max(0, Math.Min(image.Height - 1, (int)((long)p.Y * image.Height / Math.Max(1, ClientSize.Height)))));
     }
-
+    Rectangle DisplayRect(Rectangle r)
+    {
+        return new Rectangle(r.X * ClientSize.Width / image.Width, r.Y * ClientSize.Height / image.Height,
+            Math.Max(1,r.Width * ClientSize.Width/image.Width), Math.Max(1,r.Height*ClientSize.Height/image.Height));
+    }
+    Rectangle Lens(Point p)
+    {
+        Point screen = new Point(screenArea.X + p.X, screenArea.Y + p.Y);
+        Rectangle monitor = Screen.FromPoint(screen).Bounds;
+        monitor.Offset(-screenArea.X,-screenArea.Y);
+        Rectangle available = DisplayRect(monitor);
+        Rectangle point = DisplayRect(new Rectangle(p.X,p.Y,1,1));
+        const int size = 120, height = 140;
+        int x = point.X + 24, y = point.Y + 24;
+        if (x + size > available.Right) x = point.X - size - 24;
+        if (y + height > available.Bottom) y = point.Y - height - 24;
+        x = Math.Max(available.Left, Math.Min(x, available.Right-size));
+        y = Math.Max(available.Top, Math.Min(y, available.Bottom-height));
+        Rectangle r = new Rectangle(x,y,size,height);
+        if (r.IntersectsWith(DisplayRect(ownerArea)))
+        {
+            Rectangle alternate = new Rectangle(point.X-size-24,y,size,height);
+            if (available.Contains(alternate) && !alternate.IntersectsWith(DisplayRect(ownerArea))) r=alternate;
+        }
+        return r;
+    }
+    void Track(Point mouse)
+    {
+        Point next = ToPixel(mouse);
+        if (hasPixel && next == pixel) return;
+        if (hasPixel) Invalidate(Lens(pixel));
+        pixel = next; hasPixel = !ownerArea.Contains(pixel);
+        Invalidate(DisplayRect(swatch));
+        if (hasPixel) Invalidate(Lens(pixel));
+    }
+    protected override void OnPaintBackground(PaintEventArgs e) {}
     protected override void OnPaint(PaintEventArgs e)
     {
-        if (image.Width == ClientSize.Width && image.Height == ClientSize.Height)
-            e.Graphics.DrawImageUnscaled(image, 0, 0);
-        else
+        Graphics g = e.Graphics;
+        if (image.Width == ClientSize.Width && image.Height == ClientSize.Height) g.DrawImageUnscaled(image, 0, 0);
+        else { g.InterpolationMode = InterpolationMode.NearestNeighbor; g.PixelOffsetMode = PixelOffsetMode.Half; g.DrawImage(image, ClientRectangle); }
+        if (!hasPixel) return;
+        Color current = image.GetPixel(pixel.X,pixel.Y);
+        Rectangle preview = DisplayRect(swatch); preview.Inflate(-2,-2);
+        if (preview.Width > 0 && preview.Height > 0)
+            using (SolidBrush fill = new SolidBrush(current)) g.FillRectangle(fill,preview);
+        Rectangle lens = Lens(pixel);
+        g.FillRectangle(Brushes.Black,lens);
+        int sx=lens.X+5, sy=lens.Y+5;
+        using (SolidBrush fill = new SolidBrush(Color.Black))
+        using (Pen grid = new Pen(Color.FromArgb(85,0,0,0)))
         {
-            e.Graphics.InterpolationMode = InterpolationMode.NearestNeighbor;
-            e.Graphics.PixelOffsetMode = PixelOffsetMode.Half;
-            e.Graphics.DrawImage(image, ClientRectangle);
+            for(int y=0;y<11;y++) for(int x=0;x<11;x++)
+            {
+                int px=pixel.X+x-5, py=pixel.Y+y-5;
+                fill.Color = px>=0 && py>=0 && px<image.Width && py<image.Height ? image.GetPixel(px,py) : Color.Black;
+                g.FillRectangle(fill,sx+x*10,sy+y*10,10,10);
+                g.DrawRectangle(grid,sx+x*10,sy+y*10,10,10);
+            }
         }
+        g.DrawRectangle(Pens.Black,sx+49,sy+49,12,12);
+        using(Pen border=new Pen(Color.White,2)) g.DrawRectangle(border,sx+50,sy+50,10,10);
+        TextRenderer.DrawText(g,PickerPane.HexCode(current),SystemFonts.MessageBoxFont,
+            new Rectangle(lens.X,lens.Y+115,lens.Width,23),Color.White,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
+        g.DrawRectangle(Pens.White,lens.X,lens.Y,lens.Width-1,lens.Height-1);
     }
 }
 
@@ -1435,14 +1567,18 @@ static class Program
         List<SheetData> source = new List<SheetData>();
         source.Add(new SheetData { Text = "Строка 1\r\nСтрока 2", X = -250, FontSize = 15, RoundedCorners = true, Closed = true });
         source.Add(new SheetData { IsCalculator = true, Text = "2+3", CalcResult = "5" });
-        source.Add(new SheetData { IsPicker = true, PickedColor = Color.FromArgb(26, 43, 252).ToArgb() });
+        SheetData samplePicker = new SheetData { IsPicker = true };
+        for (int i = 0; i < 22; i++) samplePicker.AddPickerSample(Color.FromArgb(i, 20, 30));
+        samplePicker.AddPickerSample(Color.FromArgb(26,43,252));
+        source.Add(samplePicker);
+        if (samplePicker.PickerHistory.Count != 20 || PickerPane.CmykCode(Color.Black) != "0, 0, 0, 100" || PickerPane.RgbCode(Color.Red) != "255, 0, 0") return 9;
         XmlSerializer serializer = new XmlSerializer(typeof(List<SheetData>));
         using (MemoryStream stream = new MemoryStream())
         {
             SheetStorage.Write(stream, source);
             stream.Position = 0;
             List<SheetData> result = (List<SheetData>)serializer.Deserialize(stream);
-            return result.Count == 3 && result[2].IsPicker && PickerPane.HexCode(Color.FromArgb(result[2].PickedColor)) == "#1A2BFC" && result[1].IsCalculator && result[1].Text == "2+3" && result[1].CalcResult == "5" && !result[0].IsCalculator && result[0].Text == source[0].Text && result[0].X == -250 && result[0].FontSize == 15 && result[0].RoundedCorners && result[0].Closed ? 0 : 1;
+            return result.Count == 3 && result[2].IsPicker && result[2].PickerHistory.Count == 20 && result[2].PickerHistory[0] == result[2].PickedColor && PickerPane.HexCode(Color.FromArgb(result[2].PickedColor)) == "#1A2BFC" && result[1].IsCalculator && result[1].Text == "2+3" && result[1].CalcResult == "5" && !result[0].IsCalculator && result[0].Text == source[0].Text && result[0].X == -250 && result[0].FontSize == 15 && result[0].RoundedCorners && result[0].Closed ? 0 : 1;
         }
     }
     [STAThread]
