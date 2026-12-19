@@ -8,6 +8,11 @@ using System.Xml.Serialization;
 using System.Xml;
 using Microsoft.Win32;
 using System.Threading;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
+using System.ComponentModel;
 
 public static class SheetStorage
 {
@@ -303,10 +308,9 @@ public class Sheet : Form
         startup.Checked = manager.StartupEnabled();
         startup.Click += delegate { manager.SetStartup(!manager.StartupEnabled()); };
         menu.Items.Add(startup);
-        menu.Items.Add("Проверить обновления (GitHub)", null, delegate
+        menu.Items.Add("Проверить обновления...", null, delegate
         {
-            try { Process.Start(new ProcessStartInfo("https://github.com/aidaprintansk/shpora/releases/latest") { UseShellExecute = true }); }
-            catch (Exception ex) { MessageBox.Show(ex.Message); }
+            using (UpdateDialog update = new UpdateDialog()) update.ShowDialog(this);
         });
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Закрыть листок", null, delegate { Close(); });
@@ -345,10 +349,205 @@ public class Sheet : Form
     }
 }
 
+
+public class UpdateDialog : Form
+{
+    const string Api = "https://api.github.com/repos/aidaprintansk/shpora/releases/latest";
+    const string ReleaseBase = "https://github.com/aidaprintansk/shpora/releases/download/";
+    readonly Label message = new Label();
+    readonly ProgressBar progress = new ProgressBar();
+    readonly Button setup = new Button();
+    readonly Button portable = new Button();
+    readonly Button close = new Button();
+    readonly Version current;
+    string tag;
+    bool downloading;
+    bool hasUpdate;
+
+    public UpdateDialog()
+    {
+        Version installed = typeof(UpdateDialog).Assembly.GetName().Version;
+        current = new Version(installed.Major, installed.Minor, Math.Max(0, installed.Build));
+        Text = "Обновление Шпоры";
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.CenterParent;
+        TopMost = true;
+        Font = new Font("Segoe UI", 10);
+        ClientSize = new Size(420, 190);
+        message.Bounds = new Rectangle(16, 16, 388, 78);
+        message.Text = "Установленная версия: " + current + "\r\nПроверяем обновления…";
+        progress.Bounds = new Rectangle(16, 101, 388, 8);
+        progress.Style = ProgressBarStyle.Marquee;
+        setup.Text = "Скачать установщик";
+        setup.Bounds = new Rectangle(16, 127, 185, 33);
+        portable.Text = "Скачать portable";
+        portable.Bounds = new Rectangle(210, 127, 194, 33);
+        close.Text = "Закрыть";
+        close.Bounds = new Rectangle(320, 164, 84, 23);
+        setup.Enabled = false;
+        portable.Enabled = false;
+        setup.Click += delegate { Download(false); };
+        portable.Click += delegate { Download(true); };
+        close.Click += delegate { if (!downloading) Close(); };
+        Controls.Add(message); Controls.Add(progress); Controls.Add(setup); Controls.Add(portable); Controls.Add(close);
+        FormClosing += delegate(object sender, FormClosingEventArgs e)
+        { if (downloading && e.CloseReason == CloseReason.UserClosing) e.Cancel = true; };
+        Shown += delegate { Check(); };
+    }
+
+    sealed class ReleaseClient : WebClient
+    {
+        public ReleaseClient()
+        {
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+            Headers[HttpRequestHeader.UserAgent] = "Shpora-Windows";
+            Headers[HttpRequestHeader.Accept] = "application/vnd.github+json";
+        }
+        protected override WebRequest GetWebRequest(Uri address)
+        {
+            WebRequest request = base.GetWebRequest(address);
+            request.Timeout = 20000;
+            HttpWebRequest http = request as HttpWebRequest;
+            if (http != null) http.ReadWriteTimeout = 20000;
+            return request;
+        }
+    }
+
+    internal static Version ParseTag(string value)
+    {
+        if (value == null || !Regex.IsMatch(value, @"\Av[0-9]+\.[0-9]+\.[0-9]+\z"))
+            throw new InvalidDataException("Неизвестный формат версии.");
+        return Version.Parse(value.Substring(1));
+    }
+
+    internal static string ParseChecksum(string manifest, string file)
+    {
+        foreach (string line in manifest.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            Match match = Regex.Match(line, @"\A([a-fA-F0-9]{64})[ \t]+\*?(.+)\z");
+            if (match.Success && String.Equals(match.Groups[2].Value.Trim(), file, StringComparison.Ordinal))
+                return match.Groups[1].Value;
+        }
+        throw new InvalidDataException("Контрольная сумма файла не найдена.");
+    }
+
+    void Check()
+    {
+        BackgroundWorker worker = new BackgroundWorker();
+        worker.DoWork += delegate(object sender, DoWorkEventArgs e)
+        {
+            using (ReleaseClient client = new ReleaseClient())
+            {
+                string json = client.DownloadString(Api);
+                Dictionary<string, object> release = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
+                string latest = Convert.ToString(release["tag_name"]);
+                ParseTag(latest);
+                e.Result = latest;
+            }
+        };
+        worker.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs e)
+        {
+            worker.Dispose();
+            if (IsDisposed || Disposing) return;
+            progress.Visible = false;
+            if (e.Error != null)
+            {
+                message.Text = "Установленная версия: " + current + "\r\nНе удалось проверить обновления. Проверьте подключение к интернету и повторите попытку.";
+                return;
+            }
+            tag = (string)e.Result;
+            Version latest = ParseTag(tag);
+            hasUpdate = latest > current;
+            message.Text = "Установленная версия: " + current + "\r\nПоследняя версия: " + latest + "\r\n" +
+                (hasUpdate ? "Доступно обновление. Выберите файл для скачивания." : "У вас актуальная версия.");
+            setup.Enabled = hasUpdate;
+            portable.Enabled = hasUpdate;
+        };
+        worker.RunWorkerAsync();
+    }
+
+    void Download(bool standalone)
+    {
+        if (!hasUpdate || downloading || tag == null) return;
+        string asset = standalone ? "Shpora-Portable.exe" : "Shpora-Setup.exe";
+        string destination;
+        using (SaveFileDialog dialog = new SaveFileDialog())
+        {
+            dialog.Title = "Сохранить обновление";
+            dialog.FileName = Path.GetFileNameWithoutExtension(asset) + "-" + tag + ".exe";
+            dialog.Filter = "Приложение Windows (*.exe)|*.exe";
+            dialog.DefaultExt = "exe";
+            dialog.AddExtension = true;
+            dialog.OverwritePrompt = true;
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            destination = dialog.FileName;
+        }
+        downloading = true;
+        setup.Enabled = portable.Enabled = close.Enabled = false;
+        progress.Visible = true;
+        message.Text = "Скачиваем " + asset + " и проверяем SHA-256…";
+        string releaseTag = tag;
+        BackgroundWorker worker = new BackgroundWorker();
+        worker.DoWork += delegate
+        {
+            string temp = Path.Combine(Path.GetDirectoryName(destination), ".shpora-" + Guid.NewGuid().ToString("N") + ".part");
+            try
+            {
+                string expected;
+                using (ReleaseClient client = new ReleaseClient())
+                {
+                    client.Headers[HttpRequestHeader.Accept] = "*/*";
+                    string url = ReleaseBase + releaseTag + "/";
+                    expected = ParseChecksum(client.DownloadString(url + "SHA256SUMS.txt"), asset);
+                    client.DownloadFile(url + asset, temp);
+                }
+                string actual;
+                using (SHA256 sha = SHA256.Create())
+                using (FileStream f = File.OpenRead(temp))
+                    actual = BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "");
+                if (!String.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Контрольная сумма не совпадает. Файл не сохранён.");
+                if (File.Exists(destination)) File.Replace(temp, destination, null);
+                else File.Move(temp, destination);
+            }
+            finally
+            {
+                if (File.Exists(temp)) File.Delete(temp);
+            }
+        };
+        worker.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs e)
+        {
+            worker.Dispose();
+            if (IsDisposed || Disposing) return;
+            downloading = false;
+            progress.Visible = false;
+            close.Enabled = setup.Enabled = portable.Enabled = true;
+            if (e.Error != null)
+                message.Text = "Не удалось скачать обновление:\r\n" + e.Error.Message;
+            else
+            {
+                message.Text = "Файл скачан и проверен:\r\n" + Path.GetFileName(destination) + "\r\nЗапустите его вручную для обновления.";
+                if (MessageBox.Show(this, "Открыть папку со скачанным файлом?", "Обновление скачано", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                {
+                    try { Process.Start("explorer.exe", "/select,\"" + destination + "\""); }
+                    catch (Exception ex) { MessageBox.Show(this, ex.Message); }
+                }
+            }
+        };
+        worker.RunWorkerAsync();
+    }
+}
+
 static class Program
 {
     static int SelfTest()
     {
+        if (UpdateDialog.ParseTag("v1.2.3") != new Version(1, 2, 3)) return 3;
+        string testHash = new string('a', 64);
+        if (UpdateDialog.ParseChecksum(testHash + "  Shpora-Setup.exe\r\n", "Shpora-Setup.exe") != testHash) return 4;
         List<SheetData> source = new List<SheetData>();
         source.Add(new SheetData { Text = "Строка 1\r\nСтрока 2", X = -250, FontSize = 15, Closed = true });
         XmlSerializer serializer = new XmlSerializer(typeof(List<SheetData>));
