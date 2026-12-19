@@ -212,16 +212,13 @@ sealed class NoteButton : Button
             {
                 pen.StartCap = LineCap.Round;
                 pen.EndCap = LineCap.Round;
-                g.DrawLine(pen, x - 5f, y, x + 5f, y);
+                g.DrawLine(pen, x - 5f, y + 4f, x + 5f, y + 4f);
             }
         }
         else
         {
-            using (SolidBrush ink = new SolidBrush(ForeColor))
-            {
-                for (int i = -1; i <= 1; i++)
-                    g.FillEllipse(ink, x + i * 4.5f - 1.4f, y - 1.4f, 2.8f, 2.8f);
-            }
+            using (Pen pen = new Pen(ForeColor, 1.6f))
+                g.DrawEllipse(pen, x - 4.5f, y - 4.5f, 9f, 9f);
         }
     }
 }
