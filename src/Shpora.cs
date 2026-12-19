@@ -34,6 +34,8 @@ public class SheetData
     public string Text = "";
     public bool IsCalculator = false;
     public bool IsPicker = false;
+    public bool IsDoom = false;
+    public string DoomExecutable = "", DoomWad = "";
     public int PickedColor = ColorWhite();
     public List<int> PickerHistory = new List<int>();
     public void AddPickerSample(Color color)
@@ -239,14 +241,15 @@ public class SheetManager : ApplicationContext
     public void NewSheet(SheetData parent) { NewLeaf(parent, false, false); }
     public void NewCalculator(SheetData parent) { NewLeaf(parent, true, false); }
     public void NewPicker(SheetData parent) { NewLeaf(parent, false, true); }
-    void NewLeaf(SheetData parent, bool calculator, bool picker)
+    public void NewDoom(SheetData parent) { NewLeaf(parent, false, false, true); }
+    void NewLeaf(SheetData parent, bool calculator, bool picker, bool doom = false)
     {
-        if (calculator || picker)
+        if (calculator || picker || doom)
         {
             SheetData lastClosed = null, lastOpen = null;
             foreach (SheetData item in Data)
             {
-                if (item.IsCalculator != calculator || item.IsPicker != picker) continue;
+                if (item.IsCalculator != calculator || item.IsPicker != picker || item.IsDoom != doom) continue;
                 if (item.Closed)
                 {
                     if (lastClosed == null || item.ClosedAt > lastClosed.ClosedAt) lastClosed = item;
@@ -267,8 +270,11 @@ public class SheetManager : ApplicationContext
         }
         d.IsCalculator = calculator;
         d.IsPicker = picker;
+        d.IsDoom = doom;
+        if (doom && parent != null && parent.IsDoom) { d.DoomExecutable = parent.DoomExecutable; d.DoomWad = parent.DoomWad; }
         if (calculator) { d.W = Math.Max(240, d.W); d.H = Math.Max(285, d.H); }
         if (picker) { d.W = Math.Max(265, d.W); d.H = Math.Max(200, d.H); }
+        if (doom) { d.W = Math.Max(320, d.W); d.H = Math.Max(235, d.H); }
         Data.Add(d); Open(d); Save();
     }
     public void Open(SheetData d)
@@ -435,6 +441,7 @@ public class Sheet : Form
     readonly RichTextBox editor = new RichTextBox();
     readonly CalculatorPane calculator;
     readonly PickerPane picker;
+    readonly DoomPane doom;
     readonly NoteButton button = new NoteButton(false);
     readonly NoteButton minimize = new NoteButton(true);
     readonly ToolTip hint = new ToolTip();
@@ -442,12 +449,12 @@ public class Sheet : Form
     public Sheet(SheetManager m, SheetData d)
     {
         manager = m; data = d;
-        Text = d.IsPicker ? "Шпора — Picker" : (d.IsCalculator ? "Шпора — калькулятор" : "Шпора");
+        Text = d.IsDoom ? "Шпора — DOOM" : (d.IsPicker ? "Шпора — Picker" : (d.IsCalculator ? "Шпора — калькулятор" : "Шпора"));
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
         TopMost = true;
         ShowInTaskbar = true;
-        MinimumSize = d.IsPicker ? new Size(160, 82) : (d.IsCalculator ? new Size(210, 250) : new Size(130, 85));
+        MinimumSize = d.IsDoom ? new Size(280, 210) : (d.IsPicker ? new Size(160, 82) : (d.IsCalculator ? new Size(210, 250) : new Size(130, 85)));
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Bounds = new Rectangle(d.X, d.Y, Math.Max(MinimumSize.Width, d.W), Math.Max(MinimumSize.Height, d.H));
         bool visible = false;
@@ -465,9 +472,10 @@ public class Sheet : Form
         editor.Multiline = true; editor.WordWrap = true;
         editor.ScrollBars = RichTextBoxScrollBars.Vertical;
         editor.DetectUrls = false; editor.AcceptsTab = true;
-        editor.Text = d.IsCalculator || d.IsPicker ? "" : (d.Text ?? "");
+        editor.Text = d.IsCalculator || d.IsPicker || d.IsDoom ? "" : (d.Text ?? "");
         if (d.IsCalculator) calculator = new CalculatorPane(d, manager.QueueSave, delegate(bool selection) { CopyText(selection); });
         if (d.IsPicker) picker = new PickerPane(d, SelectScreenColor, manager.Save);
+        if (d.IsDoom) doom = new DoomPane(d, manager.Save);
         button.Click += ShowMenu;
         minimize.Click += delegate
         {
@@ -477,7 +485,8 @@ public class Sheet : Form
         };
         hint.SetToolTip(button, "Параметры");
         hint.SetToolTip(minimize, "Свернуть листок");
-        if (picker != null) Controls.Add(picker);
+        if (doom != null) Controls.Add(doom);
+        else if (picker != null) Controls.Add(picker);
         else if (calculator != null) Controls.Add(calculator);
         else Controls.Add(editor);
         Controls.Add(button); Controls.Add(minimize);
@@ -494,7 +503,7 @@ public class Sheet : Form
         Resize += delegate { if (WindowState == FormWindowState.Normal) RepositionControls(); RememberBounds(); };
         FormClosing += delegate(object sender, FormClosingEventArgs e)
         {
-            RememberBounds(); if (calculator == null && picker == null) data.Text = editor.Text;
+            RememberBounds(); if (calculator == null && picker == null && doom == null) data.Text = editor.Text;
             if (e.CloseReason == CloseReason.UserClosing && !manager.IsUpdating && !manager.IsExiting)
             { data.Closed = true; data.ClosedAt = DateTime.Now.Ticks; }
             manager.Save();
@@ -502,16 +511,17 @@ public class Sheet : Form
         FormClosed += delegate
         {
             if (menu != null) menu.Dispose();
-            if (calculator != null || picker != null) editor.Dispose();
+            if (calculator != null || picker != null || doom != null) editor.Dispose();
             hint.Dispose();
             manager.Closed(data);
         };
-        Shown += delegate { if (picker != null) picker.Focus(); else if (calculator != null) calculator.FocusInput(); else editor.Focus(); };
+        Shown += delegate { if (doom != null) doom.Focus(); else if (picker != null) picker.Focus(); else if (calculator != null) calculator.FocusInput(); else editor.Focus(); };
     }
     void RepositionControls()
     {
         Rectangle content = new Rectangle(9, 24, Math.Max(10, ClientSize.Width - 18), Math.Max(10, ClientSize.Height - 33));
-        if (picker != null) picker.Bounds = content;
+        if (doom != null) doom.Bounds = content;
+        else if (picker != null) picker.Bounds = content;
         else if (calculator != null) calculator.Bounds = content;
         else editor.Bounds = content;
         button.Bounds = new Rectangle(ClientSize.Width - 31, 3, 25, 21);
@@ -542,6 +552,7 @@ public class Sheet : Form
             picker.ApplyStyle(BackColor, editor.ForeColor, editor.Font);
             MinimumSize = picker.MinimumLeafSize;
         }
+        if (doom != null) { doom.ApplyStyle(BackColor, editor.ForeColor, editor.Font); MinimumSize = doom.MinimumLeafSize; }
         button.BackColor = BackColor; button.ForeColor = editor.ForeColor;
         minimize.BackColor = BackColor; minimize.ForeColor = editor.ForeColor;
         button.Invalidate(); minimize.Invalidate();
@@ -549,6 +560,7 @@ public class Sheet : Form
     }
     void CopyText(bool selection)
     {
+        if (doom != null) return;
         string text = picker != null ? PickerPane.HexCode(Color.FromArgb(data.PickedColor)) : calculator == null ?
             (selection && editor.SelectionLength > 0 ? editor.SelectedText : editor.Text) :
             (selection && calculator.Input.SelectionLength > 0 ? calculator.Input.SelectedText : data.CalcResult);
@@ -585,11 +597,12 @@ public class Sheet : Form
         };
         menu.Items.Add(corners);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(picker != null ? "Копировать HEX" : (calculator == null ? "Копировать весь текст" : "Копировать результат"), null, delegate { CopyText(false); });
+        if (doom == null) menu.Items.Add(picker != null ? "Копировать HEX" : (calculator == null ? "Копировать весь текст" : "Копировать результат"), null, delegate { CopyText(false); });
         menu.Items.Add("Добавить листок", null, delegate { manager.NewSheet(data); });
         ToolStripMenuItem programs = new ToolStripMenuItem("Программы");
         programs.DropDownItems.Add("Калькулятор", null, delegate { manager.NewCalculator(data); });
         programs.DropDownItems.Add("Picker", null, delegate { manager.NewPicker(data); });
+        programs.DropDownItems.Add("DOOM", null, delegate { manager.NewDoom(data); });
         menu.Items.Add(programs);
         menu.Items.Add("Свернуть все листки в трей", null, delegate { manager.HideAllSheets(); });
         ToolStripMenuItem restore = new ToolStripMenuItem("Закрытые листки");
@@ -600,6 +613,7 @@ public class Sheet : Form
             string caption = String.IsNullOrWhiteSpace(d.Text) ? "Пустой листок" : d.Text.Replace("\r", " ").Replace("\n", " ");
             if (d.IsCalculator) caption = "Калькулятор: " + (String.IsNullOrWhiteSpace(d.Text) ? "новый" : d.Text);
             if (d.IsPicker) caption = "Picker: " + PickerPane.HexCode(Color.FromArgb(d.PickedColor));
+            if (d.IsDoom) caption = "DOOM — запуск игры";
             if (caption.Length > 38) caption = caption.Substring(0, 38) + "...";
             restore.DropDownItems.Add(caption, null, delegate { manager.Open(item); });
         }
@@ -1063,6 +1077,152 @@ sealed class ScreenPicker : Form
         g.Restore(saved);
         g.SmoothingMode=SmoothingMode.AntiAlias;
         using(Pen rim=new Pen(Color.Black,2)) g.DrawEllipse(rim,circle);
+    }
+}
+
+public sealed class DoomPane : Panel
+{
+    readonly SheetData data;
+    readonly Func<bool> save;
+    readonly Label title = new Label(), engineLabel = new Label(), wadLabel = new Label(), status = new Label();
+    readonly TextBox engine = new TextBox(), wad = new TextBox();
+    readonly Button browseEngine = new Button(), browseWad = new Button(), play = new Button();
+    readonly ToolTip hint = new ToolTip();
+    readonly System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer();
+    Process game;
+
+    public DoomPane(SheetData sheet, Func<bool> persist)
+    {
+        data = sheet; save = persist;
+        title.Text = "DOOM"; title.AutoEllipsis = true;
+        engineLabel.Text = "Движок (.exe)"; wadLabel.Text = "Игровой файл (.wad)";
+        engine.ReadOnly = wad.ReadOnly = true;
+        engine.BorderStyle = wad.BorderStyle = BorderStyle.FixedSingle;
+        engine.Text = data.DoomExecutable ?? ""; wad.Text = data.DoomWad ?? "";
+        browseEngine.Text = browseWad.Text = "…"; play.Text = "Играть";
+        Button[] buttons = new Button[] { browseEngine, browseWad, play };
+        foreach (Button button in buttons)
+        {
+            button.FlatStyle = FlatStyle.Flat; button.UseVisualStyleBackColor = false;
+            button.Cursor = Cursors.Hand;
+        }
+        browseEngine.AccessibleName = "Выбрать установленный движок";
+        browseWad.AccessibleName = "Выбрать собственный WAD";
+        play.AccessibleName = "Запустить игру";
+        status.AutoEllipsis = true;
+        Controls.AddRange(new Control[]{title,engineLabel,wadLabel,engine,wad,browseEngine,browseWad,play,status});
+        browseEngine.Click += delegate { Choose(true); };
+        browseWad.Click += delegate { Choose(false); };
+        play.Click += delegate { StartGame(); };
+        Resize += delegate { Arrange(); };
+        poll.Interval = 700;
+        poll.Tick += delegate { ObserveGame(); };
+        Disposed += delegate
+        {
+            poll.Stop(); poll.Dispose(); hint.Dispose();
+            if (game != null) { game.Dispose(); game = null; }
+        };
+        RefreshPaths();
+        status.Text = "Запуск в отдельном окне";
+    }
+
+    int H { get { return Math.Max(24,TextRenderer.MeasureText("M",Font).Height+7); } }
+    public Size MinimumLeafSize
+    {
+        get { return new Size(Math.Max(280,TextRenderer.MeasureText("Игровой файл (.wad)",Font).Width+38),H*7+66); }
+    }
+
+    void Arrange()
+    {
+        int h=H, w=Math.Max(20,ClientSize.Width-4), btn=h+10;
+        title.Bounds = new Rectangle(2,0,w,h);
+        engineLabel.Bounds = new Rectangle(2,h+3,w,h);
+        engine.Bounds = new Rectangle(2,2*h+3,Math.Max(5,w-btn-5),h);
+        browseEngine.Bounds = new Rectangle(w-btn+2,2*h+3,btn,h);
+        wadLabel.Bounds = new Rectangle(2,3*h+8,w,h);
+        wad.Bounds = new Rectangle(2,4*h+8,Math.Max(5,w-btn-5),h);
+        browseWad.Bounds = new Rectangle(w-btn+2,4*h+8,btn,h);
+        play.Bounds = new Rectangle(2,5*h+15,w,h+6);
+        status.Bounds = new Rectangle(2,6*h+25,w,h);
+    }
+
+    public void ApplyStyle(Color paper, Color ink, Font font)
+    {
+        BackColor=paper; ForeColor=ink; Font=font;
+        foreach(Control c in Controls)
+        {
+            c.Font=font; c.BackColor=paper; c.ForeColor=ink;
+            Button b=c as Button;
+            if(b!=null) b.FlatAppearance.BorderColor=ink;
+        }
+        Arrange();
+    }
+
+    void Choose(bool executable)
+    {
+        using(OpenFileDialog dialog=new OpenFileDialog())
+        {
+            dialog.Title=executable?"Укажите установленный Doom-совместимый движок":"Укажите собственный IWAD";
+            dialog.Filter=executable?"Приложение Windows (*.exe)|*.exe":"Игровой файл WAD (*.wad)|*.wad";
+            dialog.CheckFileExists=true; dialog.Multiselect=false;
+            string current=executable?data.DoomExecutable:data.DoomWad;
+            if(!String.IsNullOrEmpty(current) && File.Exists(current)) dialog.FileName=current;
+            if(dialog.ShowDialog(FindForm())!=DialogResult.OK) return;
+            if(executable) data.DoomExecutable=dialog.FileName;
+            else data.DoomWad=dialog.FileName;
+            RefreshPaths(); save();
+        }
+    }
+
+    void RefreshPaths()
+    {
+        engine.Text=data.DoomExecutable??""; wad.Text=data.DoomWad??"";
+        hint.SetToolTip(engine,engine.Text);
+        hint.SetToolTip(wad,wad.Text);
+        play.Enabled=game==null && File.Exists(engine.Text) && File.Exists(wad.Text);
+    }
+
+    internal static string BuildArguments(string wadPath)
+    {
+        if (String.IsNullOrWhiteSpace(wadPath) || wadPath.IndexOf('"')>=0 ||
+            !String.Equals(Path.GetExtension(wadPath),".wad",StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Укажите файл .wad.");
+        return "-iwad \""+Path.GetFullPath(wadPath)+"\"";
+    }
+
+    void StartGame()
+    {
+        if(game!=null) return;
+        try
+        {
+            string exe=Path.GetFullPath(data.DoomExecutable);
+            string file=Path.GetFullPath(data.DoomWad);
+            if(!File.Exists(exe)||!File.Exists(file)||
+                !String.Equals(Path.GetExtension(exe),".exe",StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Выберите существующие EXE и WAD.");
+            ProcessStartInfo info=new ProcessStartInfo(exe,BuildArguments(file));
+            info.WorkingDirectory=Path.GetDirectoryName(exe);
+            info.UseShellExecute=false;
+            game=Process.Start(info);
+            if(game==null) throw new IOException("Движок не запущен.");
+            status.Text="Игра запущена в отдельном окне";
+            RefreshPaths(); poll.Start();
+        }
+        catch(Exception ex)
+        {
+            status.Text="Не удалось запустить игру";
+            MessageBox.Show(FindForm(),ex.Message,"DOOM");
+        }
+    }
+
+    void ObserveGame()
+    {
+        if(game==null) { poll.Stop(); return; }
+        bool done;
+        try { done=game.HasExited; } catch { done=true; }
+        if(!done) return;
+        poll.Stop(); game.Dispose(); game=null;
+        status.Text="Игра завершена"; RefreshPaths();
     }
 }
 
@@ -1810,6 +1970,8 @@ static class Program
         for (int i = 0; i < 22; i++) samplePicker.AddPickerSample(Color.FromArgb(i, 20, 30));
         samplePicker.AddPickerSample(Color.FromArgb(26,43,252));
         source.Add(samplePicker);
+        source.Add(new SheetData { IsDoom = true, DoomExecutable = @"C:\Games\engine.exe", DoomWad = @"C:\Games\mygame.wad" });
+        if (!DoomPane.BuildArguments(@"C:\Games\my game.wad").StartsWith("-iwad \"")) return 12;
         if (samplePicker.PickerHistory.Count != 20 || PickerPane.CmykCode(Color.Black) != "0, 0, 0, 100" || PickerPane.RgbCode(Color.Red) != "255, 0, 0") return 9;
         XmlSerializer serializer = new XmlSerializer(typeof(List<SheetData>));
         using (MemoryStream stream = new MemoryStream())
@@ -1817,7 +1979,7 @@ static class Program
             SheetStorage.Write(stream, source);
             stream.Position = 0;
             List<SheetData> result = (List<SheetData>)serializer.Deserialize(stream);
-            return result.Count == 3 && result[2].IsPicker && result[2].PickerHistory.Count == 20 && result[2].PickerHistory[0] == result[2].PickedColor && PickerPane.HexCode(Color.FromArgb(result[2].PickedColor)) == "#1A2BFC" && result[1].IsCalculator && result[1].Text == "2+3" && result[1].CalcResult == "5" && !result[0].IsCalculator && result[0].Text == source[0].Text && result[0].X == -250 && result[0].FontSize == 15 && result[0].RoundedCorners && result[0].Closed ? 0 : 1;
+            return result.Count == 4 && result[3].IsDoom && result[3].DoomExecutable == @"C:\Games\engine.exe" && result[3].DoomWad == @"C:\Games\mygame.wad" && result[2].IsPicker && result[2].PickerHistory.Count == 20 && result[2].PickerHistory[0] == result[2].PickedColor && PickerPane.HexCode(Color.FromArgb(result[2].PickedColor)) == "#1A2BFC" && result[1].IsCalculator && result[1].Text == "2+3" && result[1].CalcResult == "5" && !result[0].IsCalculator && result[0].Text == source[0].Text && result[0].X == -250 && result[0].FontSize == 15 && result[0].RoundedCorners && result[0].Closed ? 0 : 1;
         }
     }
     [STAThread]
