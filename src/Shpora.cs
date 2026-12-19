@@ -598,6 +598,11 @@ public class Sheet : Form
         };
         menu.Items.Add(corners);
         menu.Items.Add(new ToolStripSeparator());
+        if (doom != null)
+        {
+            if (doom.IsRunning) menu.Items.Add("Завершить игру", null, delegate { doom.CloseGame(); });
+            else menu.Items.Add("Файлы игры...", null, delegate { doom.ToggleSettings(); });
+        }
         if (doom == null) menu.Items.Add(picker != null ? "Копировать HEX" : (calculator == null ? "Копировать весь текст" : "Копировать результат"), null, delegate { CopyText(false); });
         menu.Items.Add("Добавить листок", null, delegate { manager.NewSheet(data); });
         ToolStripMenuItem programs = new ToolStripMenuItem("Программы");
@@ -1180,8 +1185,8 @@ public sealed class DoomPane : Panel
     readonly Func<bool> save;
     readonly Label title=new Label(), engineLabel=new Label(), wadLabel=new Label(), status=new Label();
     readonly TextBox engine=new TextBox(), wad=new TextBox();
-    readonly Button browseEngine=new Button(), browseWad=new Button(), play=new Button(),
-        files=new Button(), defaultGame=new Button(), licenses=new Button();
+    readonly Button browseEngine=new PickerRoundButton(true), browseWad=new PickerRoundButton(true),
+        play=new PickerRoundButton(true), defaultGame=new PickerRoundButton(true), licenses=new PickerRoundButton(true);
     readonly Panel host=new Panel();
     readonly ToolTip hint=new ToolTip();
     readonly System.Windows.Forms.Timer poll=new System.Windows.Forms.Timer();
@@ -1211,22 +1216,21 @@ public sealed class DoomPane : Panel
         engine.ReadOnly=wad.ReadOnly=true;
         engine.BorderStyle=wad.BorderStyle=BorderStyle.FixedSingle;
         browseEngine.Text=browseWad.Text="…";play.Text="Играть";
-        files.Text="Файлы…";defaultGame.Text="Встроенная игра";licenses.Text="Лицензии";
-        foreach(Button button in new Button[]{browseEngine,browseWad,play,files,defaultGame,licenses})
+        defaultGame.Text="Встроенная игра";licenses.Text="Лицензии";
+        foreach(Button button in new Button[]{browseEngine,browseWad,play,defaultGame,licenses})
         {
             button.FlatStyle=FlatStyle.Flat;button.UseVisualStyleBackColor=false;button.Cursor=Cursors.Hand;
         }
         status.AutoEllipsis=true;
         host.BackColor=Color.Black;host.Visible=false;host.TabStop=true;
-        Controls.AddRange(new Control[]{host,title,engineLabel,wadLabel,engine,wad,browseEngine,browseWad,play,files,defaultGame,licenses,status});
+        Controls.AddRange(new Control[]{host,title,engineLabel,wadLabel,engine,wad,browseEngine,browseWad,play,defaultGame,licenses,status});
         browseEngine.Click+=delegate{Choose(true);};
         browseWad.Click+=delegate{Choose(false);};
-        files.Click+=delegate{configuring=!configuring;RefreshUi();};
         defaultGame.Click+=delegate{data.DoomExecutable="";data.DoomWad="";save();RefreshUi();};
         licenses.Click+=delegate{Prepare(false);};
-        play.Click+=delegate{if(game!=null) RequestGameClose();else Prepare(true);};
+        play.Click+=delegate{Prepare(true);};
         Resize+=delegate{Arrange();};
-        host.Resize+=delegate{FitGame();};
+        host.Resize+=delegate{UpdateViewportShape();FitGame();Invalidate();};
         poll.Interval=120;poll.Tick+=delegate{ObserveGame();};
         Disposed+=delegate
         {
@@ -1240,17 +1244,16 @@ public sealed class DoomPane : Panel
     public Size MinimumLeafSize
     {
         get{return new Size(Math.Max(300,TextRenderer.MeasureText("Встроенная игра",Font).Width+50),
-            configuring?H*9+55:Math.Max(240,H*4+65));}
+            configuring?H*10+80:Math.Max(240,H*4+65));}
     }
 
     void RefreshUi()
     {
         bool running=game!=null;
-        title.Visible=!running;files.Visible=!running&&!preparing;licenses.Visible=!running&&!preparing;
+        title.Visible=!running;status.Visible=!running;play.Visible=!running;licenses.Visible=!running&&!preparing;
         bool settings=!running&&configuring&&!preparing;
         engineLabel.Visible=wadLabel.Visible=engine.Visible=wad.Visible=browseEngine.Visible=browseWad.Visible=defaultGame.Visible=settings;
         host.Visible=running;
-        play.Text=running?"Закрыть игру":"Играть";
         play.Enabled=!preparing;
         engine.Text=data.DoomExecutable??"";wad.Text=data.DoomWad??"";
         hint.SetToolTip(engine,engine.Text);hint.SetToolTip(wad,wad.Text);
@@ -1258,29 +1261,72 @@ public sealed class DoomPane : Panel
         Form owner=FindForm();
         if(owner!=null&&owner.MinimumSize!=MinimumLeafSize)owner.MinimumSize=MinimumLeafSize;
     }
+    internal static bool VerifyLayout()
+    {
+        using(DoomPane pane=new DoomPane(new SheetData(),delegate{return true;}))
+        {
+            pane.Size=new Size(400,340);
+            if(!(pane.play is PickerRoundButton)||!(pane.licenses is PickerRoundButton))return false;
+            if(pane.licenses.Top<=pane.play.Bottom||
+               Math.Abs(pane.licenses.Left+pane.licenses.Right-pane.ClientSize.Width)>1||
+               pane.ClientSize.Height-pane.licenses.Bottom!=4)return false;
+            pane.ToggleSettings();
+            pane.Size=new Size(400,pane.MinimumLeafSize.Height);
+            if(pane.defaultGame.Bottom>=pane.licenses.Top)return false;
+            pane.host.Size=new Size(200,150);
+            pane.UpdateViewportShape();
+            return pane.host.Region!=null&&!pane.host.Region.IsVisible(0,0)&&pane.host.Region.IsVisible(100,75);
+        }
+    }
+
+    public bool IsRunning { get { return game!=null; } }
+    public void ToggleSettings()
+    {
+        if(game!=null||preparing)return;
+        configuring=!configuring;RefreshUi();
+    }
+    public void CloseGame() { RequestGameClose(); }
+
+    int ViewportRadius { get { return Math.Max(6,Math.Min(12,H/3)); } }
+    void UpdateViewportShape()
+    {
+        if(host.Width<2||host.Height<2)return;
+        using(GraphicsPath path=PickerRoundButton.Shape(host.ClientRectangle,ViewportRadius))
+            host.Region=new Region(path);
+    }
     void Arrange()
     {
-        int h=H,w=Math.Max(20,ClientSize.Width-4),btn=h+10;
+        int h=H, margin=4, w=Math.Max(20,ClientSize.Width-2*margin),btn=h+10;
         if(game!=null)
         {
-            play.Bounds=new Rectangle(2,0,Math.Max(110,w/2),h);
-            status.Bounds=new Rectangle(play.Right+4,0,Math.Max(1,w-play.Width-4),h);
-            host.Bounds=new Rectangle(0,h+4,ClientSize.Width,Math.Max(1,ClientSize.Height-h-4));
-            FitGame();return;
+            // Leave just the leaf header and a rounded, evenly inset game viewport.
+            host.Bounds=new Rectangle(2,2,Math.Max(1,ClientSize.Width-4),Math.Max(1,ClientSize.Height-4));
+            FitGame();Invalidate();return;
         }
-        title.Bounds=new Rectangle(2,0,w,h);
-        status.Bounds=new Rectangle(2,h+4,w,h);
-        play.Bounds=new Rectangle(2,2*h+9,w,h+6);
-        files.Bounds=new Rectangle(2,3*h+20,Math.Max(60,w/2-3),h);
-        licenses.Bounds=new Rectangle(files.Right+5,3*h+20,Math.Max(60,w-files.Width-5),h);
-        int y=4*h+26;
-        engineLabel.Bounds=new Rectangle(2,y,w,h);
-        engine.Bounds=new Rectangle(2,y+h,Math.Max(5,w-btn-5),h);
-        browseEngine.Bounds=new Rectangle(w-btn+2,y+h,btn,h);
-        wadLabel.Bounds=new Rectangle(2,y+2*h+3,w,h);
-        wad.Bounds=new Rectangle(2,y+3*h+3,Math.Max(5,w-btn-5),h);
-        browseWad.Bounds=new Rectangle(w-btn+2,y+3*h+3,btn,h);
-        defaultGame.Bounds=new Rectangle(2,y+4*h+7,w,h);
+        title.Bounds=new Rectangle(margin,margin,w,h);
+        status.Bounds=new Rectangle(margin,margin+h+5,w,h);
+        play.Bounds=new Rectangle(margin,margin+2*h+13,w,h+8);
+        int licenseWidth=Math.Min(w,Math.Max(TextRenderer.MeasureText(licenses.Text,Font).Width+38, w*2/5));
+        licenses.Bounds=new Rectangle((ClientSize.Width-licenseWidth)/2,Math.Max(0,ClientSize.Height-h-8),licenseWidth,h+4);
+        int y=margin+3*h+30;
+        engineLabel.Bounds=new Rectangle(margin,y,w,h);
+        engine.Bounds=new Rectangle(margin,y+h,Math.Max(5,w-btn-5),h);
+        browseEngine.Bounds=new Rectangle(margin+w-btn,y+h,btn,h);
+        wadLabel.Bounds=new Rectangle(margin,y+2*h+5,w,h);
+        wad.Bounds=new Rectangle(margin,y+3*h+5,Math.Max(5,w-btn-5),h);
+        browseWad.Bounds=new Rectangle(margin+w-btn,y+3*h+5,btn,h);
+        defaultGame.Bounds=new Rectangle(margin,y+4*h+12,w,h);
+        Invalidate();
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        if(game==null||host.Width<2||host.Height<2)return;
+        e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+        Rectangle r=host.Bounds;r.Inflate(1,1);
+        using(GraphicsPath path=PickerRoundButton.Shape(r,ViewportRadius+1))
+        using(Pen pen=new Pen(Color.FromArgb(110,ForeColor),1f))
+            e.Graphics.DrawPath(pen,path);
     }
     public void ApplyStyle(Color paper,Color ink,Font font)
     {
@@ -1291,7 +1337,7 @@ public sealed class DoomPane : Panel
             c.Font=font;c.BackColor=paper;c.ForeColor=ink;
             Button b=c as Button;if(b!=null)b.FlatAppearance.BorderColor=ink;
         }
-        Arrange();
+        UpdateViewportShape();Arrange();
     }
     void Choose(bool executable)
     {
@@ -2175,6 +2221,7 @@ static class Program
         source.Add(samplePicker);
         source.Add(new SheetData { IsDoom = true, DoomExecutable = @"C:\Games\engine.exe", DoomWad = @"C:\Games\mygame.wad" });
         if (!DoomBundle.VerifyResources()) return 13;
+        if (!DoomPane.VerifyLayout()) return 14;
         if (!DoomPane.BuildArguments(@"C:\Games\my game.wad").StartsWith("-iwad \"")) return 12;
         if (samplePicker.PickerHistory.Count != 20 || PickerPane.CmykCode(Color.Black) != "0, 0, 0, 100" || PickerPane.RgbCode(Color.Red) != "255, 0, 0") return 9;
         XmlSerializer serializer = new XmlSerializer(typeof(List<SheetData>));
