@@ -544,7 +544,7 @@ public class Sheet : Form
             hint.Dispose();
             manager.Closed(data);
         };
-        Shown += delegate { if (checklist != null) checklist.Focus(); else if (doom != null) doom.Focus(); else if (picker != null) picker.Focus(); else if (calculator != null) calculator.FocusInput(); else editor.Focus(); };
+        Shown += delegate { if (checklist != null) checklist.FocusInput(); else if (doom != null) doom.Focus(); else if (picker != null) picker.Focus(); else if (calculator != null) calculator.FocusInput(); else editor.Focus(); };
     }
     void RepositionControls()
     {
@@ -1222,19 +1222,48 @@ sealed class ChecklistMark : CheckBox
     protected override void OnPaint(PaintEventArgs e)
     {
         Graphics g=e.Graphics;g.Clear(BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;
-        int n=Math.Max(4,Math.Min(Width,Height)-5);
+        int n=Math.Max(4,Math.Min(Width,Height)-9);
         Rectangle r=new Rectangle((Width-n)/2,(Height-n)/2,n,n);
-        using(GraphicsPath path=PickerRoundButton.Shape(r,Math.Max(3,n/5)))
-        using(Pen pen=new Pen(ForeColor,1.3f))
-        {
-            if(Checked)using(SolidBrush fill=new SolidBrush(ForeColor))g.FillPath(fill,path);
-            g.DrawPath(pen,path);
-        }
-        if(Checked)using(Pen tick=new Pen(BackColor,Math.Max(1.5f,n/9f)))
+        float stroke=Math.Max(1.3f,n/11f);
+        using(Pen pen=new Pen(ForeColor,stroke))g.DrawEllipse(pen,r);
+        if(Checked)using(Pen tick=new Pen(ForeColor,stroke))
         {
             tick.StartCap=tick.EndCap=LineCap.Round;tick.LineJoin=LineJoin.Round;
-            g.DrawLines(tick,new PointF[]{new PointF(r.Left+n*.23f,r.Top+n*.52f),
-                new PointF(r.Left+n*.43f,r.Top+n*.71f),new PointF(r.Left+n*.78f,r.Top+n*.30f)});
+            g.DrawLines(tick,new PointF[]{new PointF(r.Left+n*.25f,r.Top+n*.42f),
+                new PointF(r.Left+n*.45f,r.Top+n*.79f),new PointF(r.Left+n*.96f,r.Top-n*.04f)});
+        }
+        if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,ClientRectangle);
+    }
+}
+
+sealed class ChecklistAction : Button
+{
+    readonly int kind; // 0: remove, 1: up, 2: down
+    public ChecklistAction(int kind,string label)
+    {
+        this.kind=kind;AccessibleName=label;Cursor=Cursors.Hand;FlatStyle=FlatStyle.Flat;
+        FlatAppearance.BorderSize=0;UseVisualStyleBackColor=false;
+        SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);
+        EnabledChanged+=delegate{Invalidate();};
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g=e.Graphics;g.Clear(BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;
+        float cx=Width/2f,cy=Height/2f,n=Math.Max(3f,Math.Min(Width,Height)*.24f);
+        Color color=Enabled?ForeColor:Color.FromArgb((ForeColor.R+BackColor.R*3)/4,(ForeColor.G+BackColor.G*3)/4,(ForeColor.B+BackColor.B*3)/4);
+        using(Pen pen=new Pen(color,Math.Max(1.3f,n*.25f)))
+        {
+            pen.StartCap=pen.EndCap=LineCap.Round;pen.LineJoin=LineJoin.Round;
+            if(kind==0)
+            {
+                g.DrawLine(pen,cx-n,cy-n,cx+n,cy+n);
+                g.DrawLine(pen,cx-n,cy+n,cx+n,cy-n);
+            }
+            else
+            {
+                float d=kind==1?1f:-1f;
+                g.DrawLines(pen,new PointF[]{new PointF(cx-n,cy+d*n*.65f),new PointF(cx,cy-d*n*.65f),new PointF(cx+n,cy+d*n*.65f)});
+            }
         }
         if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,ClientRectangle);
     }
@@ -1246,7 +1275,6 @@ public sealed class ChecklistPane : Panel
     readonly Action changed, titleChanged;
     readonly TextBox title=new TextBox();
     readonly Label count=new Label();
-    readonly Button add=new PickerRoundButton(true);
     readonly FlowLayoutPanel list=new FlowLayoutPanel();
     readonly List<Row> rows=new List<Row>();
     readonly ToolTip hint=new ToolTip();
@@ -1258,17 +1286,16 @@ public sealed class ChecklistPane : Panel
         data=d;changed=save;titleChanged=rename;
         if(data.ChecklistTasks==null)data.ChecklistTasks=new List<ChecklistTask>();
         data.ChecklistTasks.RemoveAll(delegate(ChecklistTask t){return t==null;});
+        if(data.ChecklistTasks.Count==0)data.ChecklistTasks.Add(new ChecklistTask());
         title.BorderStyle=BorderStyle.None;title.AccessibleName="Название чек-листа";
         title.Text=data.ChecklistTitle??"Чек-лист";
         title.TextChanged+=delegate{data.ChecklistTitle=title.Text;changed();titleChanged();};
-        title.KeyDown+=delegate(object sender,KeyEventArgs e){if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;add.Focus();}};
+        title.KeyDown+=delegate(object sender,KeyEventArgs e){if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;FocusInput();}};
         count.TextAlign=ContentAlignment.MiddleRight;
         list.FlowDirection=FlowDirection.TopDown;list.WrapContents=false;list.AutoScroll=true;
         list.Padding=new Padding(0);list.Margin=new Padding(0);
-        add.Text="+ Задача";add.FlatStyle=FlatStyle.Flat;add.UseVisualStyleBackColor=false;add.Cursor=Cursors.Hand;
-        add.Click+=delegate{AddTask(data.ChecklistTasks.Count);};
-        Controls.AddRange(new Control[]{title,count,list,add});
-        hint.SetToolTip(title,"Название списка");hint.SetToolTip(add,"Добавить задачу");
+        Controls.AddRange(new Control[]{title,count,list});
+        hint.SetToolTip(title,"Название списка");
         Resize+=delegate{Arrange();};
         list.ClientSizeChanged+=delegate{LayoutRows();};
         Disposed+=delegate{hint.Dispose();};
@@ -1277,7 +1304,7 @@ public sealed class ChecklistPane : Panel
     int H{get{return Math.Max(25,TextRenderer.MeasureText("M",Font).Height+8);}}
     public Size MinimumLeafSize
     {
-        get{return new Size(Math.Max(245,TextRenderer.MeasureText("+ Задача",Font).Width+95),Math.Max(180,H*4+50));}
+        get{return new Size(Math.Max(245,H*4+130),Math.Max(130,H*3+45));}
     }
     Color MutedInk
     {
@@ -1297,8 +1324,7 @@ public sealed class ChecklistPane : Panel
         int cw=Math.Min(w/3,Math.Max(46,TextRenderer.MeasureText(count.Text,Font).Width+4));
         title.Bounds=new Rectangle(4,4+Math.Max(0,(h-title.PreferredHeight)/2),Math.Max(1,w-cw-7),title.PreferredHeight);
         count.Bounds=new Rectangle(4+w-cw,4,cw,h);
-        add.Bounds=new Rectangle(4,Math.Max(0,ClientSize.Height-h-7),w,h+3);
-        list.Bounds=new Rectangle(4,h+13,w,Math.Max(1,add.Top-h-20));
+        list.Bounds=new Rectangle(4,h+13,w,Math.Max(1,ClientSize.Height-h-18));
         LayoutRows();
     }
     void LayoutRows()
@@ -1307,16 +1333,28 @@ public sealed class ChecklistPane : Panel
         list.SuspendLayout();
         try
         {
-            // Reserve scrollbar width so rows never cause a horizontal scrollbar.
-            int width=Math.Max(30,list.Width-SystemInformation.VerticalScrollBarWidth-2);
-            foreach(Row row in rows)row.Measure(width);
+            int width=Math.Max(30,list.Width-2), height=0;
+            foreach(Row row in rows){row.Measure(width);height+=row.Height+row.Margin.Vertical;}
+            if(height>list.Height)
+            {
+                width=Math.Max(30,list.Width-SystemInformation.VerticalScrollBarWidth-2);
+                foreach(Row row in rows)row.Measure(width);
+            }
         }
         finally{list.ResumeLayout(true);layingOut=false;}
     }
     void RefreshCount()
     {
         int done=0;foreach(ChecklistTask task in data.ChecklistTasks)if(task.Done)done++;
-        count.Text=done.ToString()+"/"+data.ChecklistTasks.Count.ToString();Arrange();
+        count.Text=done.ToString()+"/"+data.ChecklistTasks.Count.ToString();RefreshActions();Arrange();
+    }
+    void RefreshActions()
+    {
+        for(int i=0;i<rows.Count;i++)rows[i].SetActions(i>0,i<rows.Count-1);
+    }
+    public void FocusInput()
+    {
+        if(rows.Count>0)rows[0].FocusText();
     }
     void RebuildRows()
     {
@@ -1339,13 +1377,15 @@ public sealed class ChecklistPane : Panel
         if(!data.MoveChecklistTask(task,delta))return;
         int index=old+delta;Row row=rows[old];
         rows.RemoveAt(old);rows.Insert(index,row);list.Controls.SetChildIndex(row,index);
-        LayoutRows();changed();list.ScrollControlIntoView(row);row.FocusText();
+        RefreshActions();LayoutRows();changed();list.ScrollControlIntoView(row);row.FocusText();
     }
     void RemoveTask(ChecklistTask task)
     {
         int index=data.ChecklistTasks.IndexOf(task);if(index<0)return;
         data.ChecklistTasks.RemoveAt(index);Row row=rows[index];
-        rows.RemoveAt(index);list.Controls.Remove(row);row.Dispose();RefreshCount();changed();
+        rows.RemoveAt(index);list.Controls.Remove(row);row.Dispose();
+        if(rows.Count==0){AddTask(0);return;}
+        RefreshCount();changed();rows[Math.Min(index,rows.Count-1)].FocusText();
     }
     internal static bool VerifyLayout(SheetData sample)
     {
@@ -1353,9 +1393,18 @@ public sealed class ChecklistPane : Panel
         {
             pane.Size=new Size(300,220);
             if(pane.rows.Count!=2||pane.count.Text!="1/2"||
-               pane.list.Bottom>=pane.add.Top||pane.add.Bottom>pane.ClientSize.Height||
+               pane.list.Bottom>pane.ClientSize.Height||pane.list.Top<=pane.count.Bottom||
                pane.title.Right>pane.count.Left)return false;
-            return pane.CopyContent().Contains("☑ Макет")&&pane.CopyContent().Contains("☐ Печать");
+            if(!pane.CopyContent().Contains("☑ Макет")||!pane.CopyContent().Contains("☐ Печать"))return false;
+            if(pane.rows[0].CanMoveUp||!pane.rows[0].CanMoveDown||pane.rows[1].CanMoveDown)return false;
+        }
+        using(ChecklistPane empty=new ChecklistPane(new SheetData(),delegate{},delegate{}))
+        {
+            empty.Size=new Size(300,220);
+            if(empty.rows.Count!=1||empty.count.Text!="0/1")return false;
+            empty.AddTask(1);if(empty.rows.Count!=2||empty.count.Text!="0/2")return false;
+            empty.RemoveTask(empty.data.ChecklistTasks[1]);empty.RemoveTask(empty.data.ChecklistTasks[0]);
+            return empty.rows.Count==1&&empty.data.ChecklistTasks.Count==1&&empty.count.Text=="0/1";
         }
     }
     public string CopyContent()
@@ -1371,23 +1420,20 @@ public sealed class ChecklistPane : Panel
         readonly ChecklistTask task;
         readonly ChecklistMark mark=new ChecklistMark();
         readonly TextBox input=new TextBox();
-        readonly Button options=new Button();
-        readonly ContextMenuStrip menu=new ContextMenuStrip();
-        readonly ToolStripMenuItem up=new ToolStripMenuItem("Переместить выше"),down=new ToolStripMenuItem("Переместить ниже");
+        readonly ChecklistAction remove=new ChecklistAction(0,"Удалить задачу"),
+            up=new ChecklistAction(1,"Переместить выше"),down=new ChecklistAction(2,"Переместить ниже");
         public Row(ChecklistPane pane,ChecklistTask item)
         {
             owner=pane;task=item;Margin=new Padding(0,0,0,5);
             mark.Checked=task.Done;input.Text=task.Text??"";
             input.Multiline=true;input.WordWrap=true;input.BorderStyle=BorderStyle.None;
             input.ScrollBars=ScrollBars.None;input.AccessibleName="Текст задачи";
-            options.Text="⋯";options.FlatStyle=FlatStyle.Flat;options.FlatAppearance.BorderSize=0;
-            options.UseVisualStyleBackColor=false;options.Cursor=Cursors.Hand;options.AccessibleName="Действия с задачей";
-            Controls.AddRange(new Control[]{mark,input,options});
-            menu.Items.Add(up);menu.Items.Add(down);menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Удалить задачу",null,delegate{owner.RemoveTask(task);});
+            Controls.AddRange(new Control[]{mark,input,remove,up,down});
+            owner.hint.SetToolTip(remove,"Удалить задачу");
+            owner.hint.SetToolTip(up,"Переместить выше");
+            owner.hint.SetToolTip(down,"Переместить ниже");
+            remove.Click+=delegate{owner.RemoveTask(task);};
             up.Click+=delegate{owner.MoveTask(task,-1);};down.Click+=delegate{owner.MoveTask(task,1);};
-            menu.Opening+=delegate{int i=owner.data.ChecklistTasks.IndexOf(task);up.Enabled=i>0;down.Enabled=i>=0&&i<owner.data.ChecklistTasks.Count-1;};
-            options.Click+=delegate{menu.Show(options,new Point(options.Width,options.Height),ToolStripDropDownDirection.BelowLeft);};
             mark.CheckedChanged+=delegate{task.Done=mark.Checked;ApplyStyle();owner.RefreshCount();owner.changed();};
             input.TextChanged+=delegate{task.Text=input.Text;owner.LayoutRows();owner.changed();};
             input.KeyDown+=delegate(object sender,KeyEventArgs e)
@@ -1395,26 +1441,33 @@ public sealed class ChecklistPane : Panel
                 if(e.KeyCode==Keys.Enter&&!e.Shift){e.SuppressKeyPress=true;owner.AddTask(owner.data.ChecklistTasks.IndexOf(task)+1);}
                 else if(e.Alt&&(e.KeyCode==Keys.Up||e.KeyCode==Keys.Down)){e.SuppressKeyPress=true;owner.MoveTask(task,e.KeyCode==Keys.Up?-1:1);}
             };
-            Disposed+=delegate{menu.Dispose();};ApplyStyle();
+            ApplyStyle();
         }
+        public bool CanMoveUp { get { return up.Enabled; } }
+        public bool CanMoveDown { get { return down.Enabled; } }
+        public void SetActions(bool canUp,bool canDown){up.Enabled=canUp;down.Enabled=canDown;}
         public void FocusText(){input.Focus();input.SelectionStart=input.TextLength;}
         public void ApplyStyle()
         {
             BackColor=owner.paper;ForeColor=owner.ink;Font=owner.Font;
             foreach(Control c in Controls){c.BackColor=owner.paper;c.ForeColor=owner.ink;c.Font=owner.Font;}
             input.ForeColor=task.Done?owner.MutedInk:owner.ink;
-            options.FlatAppearance.MouseOverBackColor=owner.paper;options.FlatAppearance.MouseDownBackColor=owner.paper;
             mark.Invalidate();
         }
         public void Measure(int width)
         {
-            int h=owner.H,c=Math.Max(22,h-2),tw=Math.Max(10,width-c*2-10);
+            int h=owner.H,c=Math.Max(22,h-2),icon=Math.Max(17,h*3/4);
+            int right=3*icon+4, tw=Math.Max(10,width-c-8-right);
             int measured=TextRenderer.MeasureText(String.IsNullOrEmpty(input.Text)?"M":input.Text,input.Font,new Size(tw,100000),
                 TextFormatFlags.WordBreak|TextFormatFlags.TextBoxControl|TextFormatFlags.NoPadding).Height+5;
-            Size=new Size(width,Math.Max(h,measured+3));
+            int textTop=Math.Max(1,(h-input.Font.Height)/2);
+            Size=new Size(width,Math.Max(h,measured+textTop+1));
             mark.Bounds=new Rectangle(0,0,c,c);
-            input.Bounds=new Rectangle(c+5,Math.Max(1,(h-input.Font.Height)/2),tw,Math.Max(h,measured));
-            options.Bounds=new Rectangle(width-c,0,c,c);
+            input.Bounds=new Rectangle(c+5,textTop,tw,Math.Max(h-textTop,measured));
+            int x=width-3*icon;
+            remove.Bounds=new Rectangle(x,0,icon,h);
+            up.Bounds=new Rectangle(x+icon,0,icon,h);
+            down.Bounds=new Rectangle(x+2*icon,0,icon,h);
         }
     }
 }
