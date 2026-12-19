@@ -29,12 +29,28 @@ public static class SheetStorage
     }
 }
 
+public class ChecklistTask
+{
+    public string Text = "";
+    public bool Done = false;
+}
+
 public class SheetData
 {
     public string Text = "";
     public bool IsCalculator = false;
     public bool IsPicker = false;
     public bool IsDoom = false;
+    public bool IsChecklist = false;
+    public string ChecklistTitle = "Чек-лист";
+    public List<ChecklistTask> ChecklistTasks = new List<ChecklistTask>();
+    public bool MoveChecklistTask(ChecklistTask task, int direction)
+    {
+        if (ChecklistTasks == null) return false;
+        int from = ChecklistTasks.IndexOf(task), to = from + direction;
+        if (from < 0 || to < 0 || to >= ChecklistTasks.Count) return false;
+        ChecklistTasks.RemoveAt(from); ChecklistTasks.Insert(to, task); return true;
+    }
     public string DoomExecutable = "", DoomWad = "";
     public int PickedColor = ColorWhite();
     public List<int> PickerHistory = new List<int>();
@@ -242,14 +258,21 @@ public class SheetManager : ApplicationContext
     public void NewCalculator(SheetData parent) { NewLeaf(parent, true, false); }
     public void NewPicker(SheetData parent) { NewLeaf(parent, false, true); }
     public void NewDoom(SheetData parent) { NewLeaf(parent, false, false, true); }
-    void NewLeaf(SheetData parent, bool calculator, bool picker, bool doom = false)
+    public void NewChecklist(SheetData parent) { NewLeaf(parent, false, false, false, true); }
+    void NewLeaf(SheetData parent, bool calculator, bool picker, bool doom = false, bool checklist = false)
     {
+        if (checklist)
+        {
+            // Always create a new list; closed lists are restored by name from the standard menu.
+            for (int i = Data.Count - 1; i >= 0; i--)
+                if (Data[i].IsChecklist) { parent = Data[i]; break; }
+        }
         if (calculator || picker || doom)
         {
             SheetData lastClosed = null, lastOpen = null;
             foreach (SheetData item in Data)
             {
-                if (item.IsCalculator != calculator || item.IsPicker != picker || item.IsDoom != doom) continue;
+                if (item.IsCalculator != calculator || item.IsPicker != picker || item.IsDoom != doom || item.IsChecklist != checklist) continue;
                 if (item.Closed)
                 {
                     if (lastClosed == null || item.ClosedAt > lastClosed.ClosedAt) lastClosed = item;
@@ -271,9 +294,11 @@ public class SheetManager : ApplicationContext
         d.IsCalculator = calculator;
         d.IsPicker = picker;
         d.IsDoom = doom;
+        d.IsChecklist = checklist;
         if (doom && parent != null && parent.IsDoom) { d.DoomExecutable = parent.DoomExecutable; d.DoomWad = parent.DoomWad; }
         if (calculator) { d.W = Math.Max(240, d.W); d.H = Math.Max(285, d.H); }
         if (picker) { d.W = Math.Max(265, d.W); d.H = Math.Max(200, d.H); }
+        if (checklist) { d.W = Math.Max(300, d.W); d.H = Math.Max(250, d.H); }
         if (doom) { d.W = Math.Max(480, d.W); d.H = Math.Max(380, d.H); }
         Data.Add(d); Open(d); Save();
     }
@@ -442,6 +467,7 @@ public class Sheet : Form
     readonly CalculatorPane calculator;
     readonly PickerPane picker;
     readonly DoomPane doom;
+    readonly ChecklistPane checklist;
     readonly NoteButton button = new NoteButton(false);
     readonly NoteButton minimize = new NoteButton(true);
     readonly ToolTip hint = new ToolTip();
@@ -449,12 +475,12 @@ public class Sheet : Form
     public Sheet(SheetManager m, SheetData d)
     {
         manager = m; data = d;
-        Text = d.IsDoom ? "Шпора — DOOM" : (d.IsPicker ? "Шпора — Picker" : (d.IsCalculator ? "Шпора — калькулятор" : "Шпора"));
+        Text = d.IsChecklist ? "Шпора — " + (String.IsNullOrWhiteSpace(d.ChecklistTitle) ? "Чек-лист" : d.ChecklistTitle) : d.IsDoom ? "Шпора — DOOM" : (d.IsPicker ? "Шпора — Picker" : (d.IsCalculator ? "Шпора — калькулятор" : "Шпора"));
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
         TopMost = true;
         ShowInTaskbar = true;
-        MinimumSize = d.IsDoom ? new Size(280, 210) : (d.IsPicker ? new Size(160, 82) : (d.IsCalculator ? new Size(210, 250) : new Size(130, 85)));
+        MinimumSize = d.IsChecklist ? new Size(240, 190) : d.IsDoom ? new Size(280, 210) : (d.IsPicker ? new Size(160, 82) : (d.IsCalculator ? new Size(210, 250) : new Size(130, 85)));
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Bounds = new Rectangle(d.X, d.Y, Math.Max(MinimumSize.Width, d.W), Math.Max(MinimumSize.Height, d.H));
         bool visible = false;
@@ -472,10 +498,11 @@ public class Sheet : Form
         editor.Multiline = true; editor.WordWrap = true;
         editor.ScrollBars = RichTextBoxScrollBars.Vertical;
         editor.DetectUrls = false; editor.AcceptsTab = true;
-        editor.Text = d.IsCalculator || d.IsPicker || d.IsDoom ? "" : (d.Text ?? "");
+        editor.Text = d.IsCalculator || d.IsPicker || d.IsDoom || d.IsChecklist ? "" : (d.Text ?? "");
         if (d.IsCalculator) calculator = new CalculatorPane(d, manager.QueueSave, delegate(bool selection) { CopyText(selection); });
         if (d.IsPicker) picker = new PickerPane(d, SelectScreenColor, manager.Save);
         if (d.IsDoom) doom = new DoomPane(d, manager.Save);
+        if (d.IsChecklist) checklist = new ChecklistPane(d, manager.QueueSave, delegate { Text = "Шпора — " + (String.IsNullOrWhiteSpace(d.ChecklistTitle) ? "Чек-лист" : d.ChecklistTitle); });
         button.Click += ShowMenu;
         minimize.Click += delegate
         {
@@ -485,7 +512,8 @@ public class Sheet : Form
         };
         hint.SetToolTip(button, "Параметры");
         hint.SetToolTip(minimize, "Свернуть листок");
-        if (doom != null) Controls.Add(doom);
+        if (checklist != null) Controls.Add(checklist);
+        else if (doom != null) Controls.Add(doom);
         else if (picker != null) Controls.Add(picker);
         else if (calculator != null) Controls.Add(calculator);
         else Controls.Add(editor);
@@ -504,7 +532,7 @@ public class Sheet : Form
         FormClosing += delegate(object sender, FormClosingEventArgs e)
         {
             if (doom != null) doom.BeforeSheetClose();
-            RememberBounds(); if (calculator == null && picker == null && doom == null) data.Text = editor.Text;
+            RememberBounds(); if (calculator == null && picker == null && doom == null && checklist == null) data.Text = editor.Text;
             if (e.CloseReason == CloseReason.UserClosing && !manager.IsUpdating && !manager.IsExiting)
             { data.Closed = true; data.ClosedAt = DateTime.Now.Ticks; }
             manager.Save();
@@ -512,16 +540,17 @@ public class Sheet : Form
         FormClosed += delegate
         {
             if (menu != null) menu.Dispose();
-            if (calculator != null || picker != null || doom != null) editor.Dispose();
+            if (calculator != null || picker != null || doom != null || checklist != null) editor.Dispose();
             hint.Dispose();
             manager.Closed(data);
         };
-        Shown += delegate { if (doom != null) doom.Focus(); else if (picker != null) picker.Focus(); else if (calculator != null) calculator.FocusInput(); else editor.Focus(); };
+        Shown += delegate { if (checklist != null) checklist.Focus(); else if (doom != null) doom.Focus(); else if (picker != null) picker.Focus(); else if (calculator != null) calculator.FocusInput(); else editor.Focus(); };
     }
     void RepositionControls()
     {
         Rectangle content = new Rectangle(9, 24, Math.Max(10, ClientSize.Width - 18), Math.Max(10, ClientSize.Height - 33));
-        if (doom != null) doom.Bounds = content;
+        if (checklist != null) checklist.Bounds = content;
+        else if (doom != null) doom.Bounds = content;
         else if (picker != null) picker.Bounds = content;
         else if (calculator != null) calculator.Bounds = content;
         else editor.Bounds = content;
@@ -553,6 +582,7 @@ public class Sheet : Form
             picker.ApplyStyle(BackColor, editor.ForeColor, editor.Font);
             MinimumSize = picker.MinimumLeafSize;
         }
+        if (checklist != null) { checklist.ApplyStyle(BackColor, editor.ForeColor, editor.Font); MinimumSize = checklist.MinimumLeafSize; }
         if (doom != null) { doom.ApplyStyle(BackColor, editor.ForeColor, editor.Font); MinimumSize = doom.MinimumLeafSize; }
         button.BackColor = BackColor; button.ForeColor = editor.ForeColor;
         minimize.BackColor = BackColor; minimize.ForeColor = editor.ForeColor;
@@ -562,7 +592,7 @@ public class Sheet : Form
     void CopyText(bool selection)
     {
         if (doom != null) return;
-        string text = picker != null ? PickerPane.HexCode(Color.FromArgb(data.PickedColor)) : calculator == null ?
+        string text = checklist != null ? checklist.CopyContent() : picker != null ? PickerPane.HexCode(Color.FromArgb(data.PickedColor)) : calculator == null ?
             (selection && editor.SelectionLength > 0 ? editor.SelectedText : editor.Text) :
             (selection && calculator.Input.SelectionLength > 0 ? calculator.Input.SelectedText : data.CalcResult);
         if (String.IsNullOrEmpty(text)) return;
@@ -603,9 +633,10 @@ public class Sheet : Form
             if (doom.IsRunning) menu.Items.Add("Завершить игру", null, delegate { doom.CloseGame(); });
             else menu.Items.Add("Файлы игры...", null, delegate { doom.ToggleSettings(); });
         }
-        if (doom == null) menu.Items.Add(picker != null ? "Копировать HEX" : (calculator == null ? "Копировать весь текст" : "Копировать результат"), null, delegate { CopyText(false); });
+        if (doom == null) menu.Items.Add(checklist != null ? "Копировать список" : picker != null ? "Копировать HEX" : (calculator == null ? "Копировать весь текст" : "Копировать результат"), null, delegate { CopyText(false); });
         menu.Items.Add("Добавить листок", null, delegate { manager.NewSheet(data); });
         ToolStripMenuItem programs = new ToolStripMenuItem("Программы");
+        programs.DropDownItems.Add("Чек-лист", null, delegate { manager.NewChecklist(data); });
         programs.DropDownItems.Add("Калькулятор", null, delegate { manager.NewCalculator(data); });
         programs.DropDownItems.Add("Picker", null, delegate { manager.NewPicker(data); });
         programs.DropDownItems.Add("DOOM", null, delegate { manager.NewDoom(data); });
@@ -620,6 +651,7 @@ public class Sheet : Form
             if (d.IsCalculator) caption = "Калькулятор: " + (String.IsNullOrWhiteSpace(d.Text) ? "новый" : d.Text);
             if (d.IsPicker) caption = "Picker: " + PickerPane.HexCode(Color.FromArgb(d.PickedColor));
             if (d.IsDoom) caption = "DOOM — запуск игры";
+            if (d.IsChecklist) caption = "Чек-лист: " + (String.IsNullOrWhiteSpace(d.ChecklistTitle) ? "без названия" : d.ChecklistTitle);
             if (caption.Length > 38) caption = caption.Substring(0, 38) + "...";
             restore.DropDownItems.Add(caption, null, delegate { manager.Open(item); });
         }
@@ -1176,6 +1208,214 @@ static class DoomBundle
         if(Directory.Exists(dir)) dir=Path.Combine(root,BundleName+"-repair-"+Guid.NewGuid().ToString("N"));
         Directory.Move(staging,dir);
         return Paths(dir);
+    }
+}
+
+sealed class ChecklistMark : CheckBox
+{
+    public ChecklistMark()
+    {
+        AutoSize=false; AccessibleName="Выполнено"; Cursor=Cursors.Hand;
+        SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);
+        CheckedChanged+=delegate{Invalidate();};
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g=e.Graphics;g.Clear(BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;
+        int n=Math.Max(4,Math.Min(Width,Height)-5);
+        Rectangle r=new Rectangle((Width-n)/2,(Height-n)/2,n,n);
+        using(GraphicsPath path=PickerRoundButton.Shape(r,Math.Max(3,n/5)))
+        using(Pen pen=new Pen(ForeColor,1.3f))
+        {
+            if(Checked)using(SolidBrush fill=new SolidBrush(ForeColor))g.FillPath(fill,path);
+            g.DrawPath(pen,path);
+        }
+        if(Checked)using(Pen tick=new Pen(BackColor,Math.Max(1.5f,n/9f)))
+        {
+            tick.StartCap=tick.EndCap=LineCap.Round;tick.LineJoin=LineJoin.Round;
+            g.DrawLines(tick,new PointF[]{new PointF(r.Left+n*.23f,r.Top+n*.52f),
+                new PointF(r.Left+n*.43f,r.Top+n*.71f),new PointF(r.Left+n*.78f,r.Top+n*.30f)});
+        }
+        if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,ClientRectangle);
+    }
+}
+
+public sealed class ChecklistPane : Panel
+{
+    readonly SheetData data;
+    readonly Action changed, titleChanged;
+    readonly TextBox title=new TextBox();
+    readonly Label count=new Label();
+    readonly Button add=new PickerRoundButton(true);
+    readonly FlowLayoutPanel list=new FlowLayoutPanel();
+    readonly List<Row> rows=new List<Row>();
+    readonly ToolTip hint=new ToolTip();
+    Color ink,paper;
+    bool layingOut;
+
+    public ChecklistPane(SheetData d,Action save,Action rename)
+    {
+        data=d;changed=save;titleChanged=rename;
+        if(data.ChecklistTasks==null)data.ChecklistTasks=new List<ChecklistTask>();
+        data.ChecklistTasks.RemoveAll(delegate(ChecklistTask t){return t==null;});
+        title.BorderStyle=BorderStyle.None;title.AccessibleName="Название чек-листа";
+        title.Text=data.ChecklistTitle??"Чек-лист";
+        title.TextChanged+=delegate{data.ChecklistTitle=title.Text;changed();titleChanged();};
+        title.KeyDown+=delegate(object sender,KeyEventArgs e){if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;add.Focus();}};
+        count.TextAlign=ContentAlignment.MiddleRight;
+        list.FlowDirection=FlowDirection.TopDown;list.WrapContents=false;list.AutoScroll=true;
+        list.Padding=new Padding(0);list.Margin=new Padding(0);
+        add.Text="+ Задача";add.FlatStyle=FlatStyle.Flat;add.UseVisualStyleBackColor=false;add.Cursor=Cursors.Hand;
+        add.Click+=delegate{AddTask(data.ChecklistTasks.Count);};
+        Controls.AddRange(new Control[]{title,count,list,add});
+        hint.SetToolTip(title,"Название списка");hint.SetToolTip(add,"Добавить задачу");
+        Resize+=delegate{Arrange();};
+        list.ClientSizeChanged+=delegate{LayoutRows();};
+        Disposed+=delegate{hint.Dispose();};
+        paper=BackColor;ink=ForeColor;RebuildRows();Arrange();
+    }
+    int H{get{return Math.Max(25,TextRenderer.MeasureText("M",Font).Height+8);}}
+    public Size MinimumLeafSize
+    {
+        get{return new Size(Math.Max(245,TextRenderer.MeasureText("+ Задача",Font).Width+95),Math.Max(180,H*4+50));}
+    }
+    Color MutedInk
+    {
+        get{return Color.FromArgb((ink.R*2+paper.R)/3,(ink.G*2+paper.G)/3,(ink.B*2+paper.B)/3);}
+    }
+    public void ApplyStyle(Color background,Color foreground,Font font)
+    {
+        paper=background;ink=foreground;BackColor=paper;ForeColor=ink;Font=font;
+        foreach(Control c in Controls){c.BackColor=paper;c.ForeColor=ink;c.Font=font;}
+        count.ForeColor=MutedInk;
+        foreach(Row row in rows)row.ApplyStyle();
+        Arrange();
+    }
+    void Arrange()
+    {
+        int h=H,w=Math.Max(1,ClientSize.Width-8);
+        int cw=Math.Min(w/3,Math.Max(46,TextRenderer.MeasureText(count.Text,Font).Width+4));
+        title.Bounds=new Rectangle(4,4+Math.Max(0,(h-title.PreferredHeight)/2),Math.Max(1,w-cw-7),title.PreferredHeight);
+        count.Bounds=new Rectangle(4+w-cw,4,cw,h);
+        add.Bounds=new Rectangle(4,Math.Max(0,ClientSize.Height-h-7),w,h+3);
+        list.Bounds=new Rectangle(4,h+13,w,Math.Max(1,add.Top-h-20));
+        LayoutRows();
+    }
+    void LayoutRows()
+    {
+        if(layingOut||list.IsDisposed)return;layingOut=true;
+        list.SuspendLayout();
+        try
+        {
+            // Reserve scrollbar width so rows never cause a horizontal scrollbar.
+            int width=Math.Max(30,list.Width-SystemInformation.VerticalScrollBarWidth-2);
+            foreach(Row row in rows)row.Measure(width);
+        }
+        finally{list.ResumeLayout(true);layingOut=false;}
+    }
+    void RefreshCount()
+    {
+        int done=0;foreach(ChecklistTask task in data.ChecklistTasks)if(task.Done)done++;
+        count.Text=done.ToString()+"/"+data.ChecklistTasks.Count.ToString();Arrange();
+    }
+    void RebuildRows()
+    {
+        list.SuspendLayout();
+        foreach(Row row in rows){list.Controls.Remove(row);row.Dispose();}
+        rows.Clear();
+        foreach(ChecklistTask t in data.ChecklistTasks){Row row=new Row(this,t);rows.Add(row);list.Controls.Add(row);}
+        list.ResumeLayout(true);RefreshCount();
+    }
+    void AddTask(int index)
+    {
+        index=Math.Max(0,Math.Min(index,data.ChecklistTasks.Count));
+        ChecklistTask task=new ChecklistTask();data.ChecklistTasks.Insert(index,task);
+        Row row=new Row(this,task);rows.Insert(index,row);list.Controls.Add(row);list.Controls.SetChildIndex(row,index);
+        RefreshCount();changed();list.ScrollControlIntoView(row);row.FocusText();
+    }
+    void MoveTask(ChecklistTask task,int delta)
+    {
+        int old=data.ChecklistTasks.IndexOf(task);
+        if(!data.MoveChecklistTask(task,delta))return;
+        int index=old+delta;Row row=rows[old];
+        rows.RemoveAt(old);rows.Insert(index,row);list.Controls.SetChildIndex(row,index);
+        LayoutRows();changed();list.ScrollControlIntoView(row);row.FocusText();
+    }
+    void RemoveTask(ChecklistTask task)
+    {
+        int index=data.ChecklistTasks.IndexOf(task);if(index<0)return;
+        data.ChecklistTasks.RemoveAt(index);Row row=rows[index];
+        rows.RemoveAt(index);list.Controls.Remove(row);row.Dispose();RefreshCount();changed();
+    }
+    internal static bool VerifyLayout(SheetData sample)
+    {
+        using(ChecklistPane pane=new ChecklistPane(sample,delegate{},delegate{}))
+        {
+            pane.Size=new Size(300,220);
+            if(pane.rows.Count!=2||pane.count.Text!="1/2"||
+               pane.list.Bottom>=pane.add.Top||pane.add.Bottom>pane.ClientSize.Height||
+               pane.title.Right>pane.count.Left)return false;
+            return pane.CopyContent().Contains("☑ Макет")&&pane.CopyContent().Contains("☐ Печать");
+        }
+    }
+    public string CopyContent()
+    {
+        System.Text.StringBuilder result=new System.Text.StringBuilder();
+        if(!String.IsNullOrWhiteSpace(data.ChecklistTitle))result.AppendLine(data.ChecklistTitle);
+        foreach(ChecklistTask task in data.ChecklistTasks)result.AppendLine((task.Done?"☑ ":"☐ ")+(task.Text??""));
+        return result.ToString().TrimEnd();
+    }
+    sealed class Row : Panel
+    {
+        readonly ChecklistPane owner;
+        readonly ChecklistTask task;
+        readonly ChecklistMark mark=new ChecklistMark();
+        readonly TextBox input=new TextBox();
+        readonly Button options=new Button();
+        readonly ContextMenuStrip menu=new ContextMenuStrip();
+        readonly ToolStripMenuItem up=new ToolStripMenuItem("Переместить выше"),down=new ToolStripMenuItem("Переместить ниже");
+        public Row(ChecklistPane pane,ChecklistTask item)
+        {
+            owner=pane;task=item;Margin=new Padding(0,0,0,5);
+            mark.Checked=task.Done;input.Text=task.Text??"";
+            input.Multiline=true;input.WordWrap=true;input.BorderStyle=BorderStyle.None;
+            input.ScrollBars=ScrollBars.None;input.AccessibleName="Текст задачи";
+            options.Text="⋯";options.FlatStyle=FlatStyle.Flat;options.FlatAppearance.BorderSize=0;
+            options.UseVisualStyleBackColor=false;options.Cursor=Cursors.Hand;options.AccessibleName="Действия с задачей";
+            Controls.AddRange(new Control[]{mark,input,options});
+            menu.Items.Add(up);menu.Items.Add(down);menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Удалить задачу",null,delegate{owner.RemoveTask(task);});
+            up.Click+=delegate{owner.MoveTask(task,-1);};down.Click+=delegate{owner.MoveTask(task,1);};
+            menu.Opening+=delegate{int i=owner.data.ChecklistTasks.IndexOf(task);up.Enabled=i>0;down.Enabled=i>=0&&i<owner.data.ChecklistTasks.Count-1;};
+            options.Click+=delegate{menu.Show(options,new Point(options.Width,options.Height),ToolStripDropDownDirection.BelowLeft);};
+            mark.CheckedChanged+=delegate{task.Done=mark.Checked;ApplyStyle();owner.RefreshCount();owner.changed();};
+            input.TextChanged+=delegate{task.Text=input.Text;owner.LayoutRows();owner.changed();};
+            input.KeyDown+=delegate(object sender,KeyEventArgs e)
+            {
+                if(e.KeyCode==Keys.Enter&&!e.Shift){e.SuppressKeyPress=true;owner.AddTask(owner.data.ChecklistTasks.IndexOf(task)+1);}
+                else if(e.Alt&&(e.KeyCode==Keys.Up||e.KeyCode==Keys.Down)){e.SuppressKeyPress=true;owner.MoveTask(task,e.KeyCode==Keys.Up?-1:1);}
+            };
+            Disposed+=delegate{menu.Dispose();};ApplyStyle();
+        }
+        public void FocusText(){input.Focus();input.SelectionStart=input.TextLength;}
+        public void ApplyStyle()
+        {
+            BackColor=owner.paper;ForeColor=owner.ink;Font=owner.Font;
+            foreach(Control c in Controls){c.BackColor=owner.paper;c.ForeColor=owner.ink;c.Font=owner.Font;}
+            input.ForeColor=task.Done?owner.MutedInk:owner.ink;
+            options.FlatAppearance.MouseOverBackColor=owner.paper;options.FlatAppearance.MouseDownBackColor=owner.paper;
+            mark.Invalidate();
+        }
+        public void Measure(int width)
+        {
+            int h=owner.H,c=Math.Max(22,h-2),tw=Math.Max(10,width-c*2-10);
+            int measured=TextRenderer.MeasureText(String.IsNullOrEmpty(input.Text)?"M":input.Text,input.Font,new Size(tw,100000),
+                TextFormatFlags.WordBreak|TextFormatFlags.TextBoxControl|TextFormatFlags.NoPadding).Height+5;
+            Size=new Size(width,Math.Max(h,measured+3));
+            mark.Bounds=new Rectangle(0,0,c,c);
+            input.Bounds=new Rectangle(c+5,Math.Max(1,(h-input.Font.Height)/2),tw,Math.Max(h,measured));
+            options.Bounds=new Rectangle(width-c,0,c,c);
+        }
     }
 }
 
@@ -2220,6 +2460,15 @@ static class Program
         samplePicker.AddPickerSample(Color.FromArgb(26,43,252));
         source.Add(samplePicker);
         source.Add(new SheetData { IsDoom = true, DoomExecutable = @"C:\Games\engine.exe", DoomWad = @"C:\Games\mygame.wad" });
+        SheetData firstList = new SheetData { IsChecklist = true, ChecklistTitle = "Заказы" };
+        ChecklistTask t1 = new ChecklistTask { Text = "Макет", Done = true };
+        ChecklistTask t2 = new ChecklistTask { Text = "Печать", Done = false };
+        firstList.ChecklistTasks.Add(t1);firstList.ChecklistTasks.Add(t2);
+        SheetData secondList = new SheetData { IsChecklist = true, ChecklistTitle = "Дом" };
+        secondList.ChecklistTasks.Add(new ChecklistTask { Text = "Задача", Done = false });
+        if(!firstList.MoveChecklistTask(t2,-1)||firstList.MoveChecklistTask(t2,-1)||secondList.ChecklistTasks.Count!=1)return 15;
+        if(!ChecklistPane.VerifyLayout(firstList))return 16;
+        source.Add(firstList);source.Add(secondList);
         if (!DoomBundle.VerifyResources()) return 13;
         if (!DoomPane.VerifyLayout()) return 14;
         if (!DoomPane.BuildArguments(@"C:\Games\my game.wad").StartsWith("-iwad \"")) return 12;
@@ -2230,7 +2479,11 @@ static class Program
             SheetStorage.Write(stream, source);
             stream.Position = 0;
             List<SheetData> result = (List<SheetData>)serializer.Deserialize(stream);
-            return result.Count == 4 && result[3].IsDoom && result[3].DoomExecutable == @"C:\Games\engine.exe" && result[3].DoomWad == @"C:\Games\mygame.wad" && result[2].IsPicker && result[2].PickerHistory.Count == 20 && result[2].PickerHistory[0] == result[2].PickedColor && PickerPane.HexCode(Color.FromArgb(result[2].PickedColor)) == "#1A2BFC" && result[1].IsCalculator && result[1].Text == "2+3" && result[1].CalcResult == "5" && !result[0].IsCalculator && result[0].Text == source[0].Text && result[0].X == -250 && result[0].FontSize == 15 && result[0].RoundedCorners && result[0].Closed ? 0 : 1;
+            return result.Count == 6 && result[4].IsChecklist && result[4].ChecklistTitle=="Заказы" &&
+                result[4].ChecklistTasks.Count==2 && result[4].ChecklistTasks[0].Text=="Печать" && !result[4].ChecklistTasks[0].Done &&
+                result[4].ChecklistTasks[1].Text=="Макет" && result[4].ChecklistTasks[1].Done &&
+                result[5].IsChecklist && result[5].ChecklistTitle=="Дом" && result[5].ChecklistTasks.Count==1 &&
+                result[5].ChecklistTasks[0].Text=="Задача" && !result[5].ChecklistTasks[0].Done && result[3].IsDoom && result[3].DoomExecutable == @"C:\Games\engine.exe" && result[3].DoomWad == @"C:\Games\mygame.wad" && result[2].IsPicker && result[2].PickerHistory.Count == 20 && result[2].PickerHistory[0] == result[2].PickedColor && PickerPane.HexCode(Color.FromArgb(result[2].PickedColor)) == "#1A2BFC" && result[1].IsCalculator && result[1].Text == "2+3" && result[1].CalcResult == "5" && !result[0].IsCalculator && result[0].Text == source[0].Text && result[0].X == -250 && result[0].FontSize == 15 && result[0].RoundedCorners && result[0].Closed ? 0 : 1;
         }
     }
     [STAThread]
