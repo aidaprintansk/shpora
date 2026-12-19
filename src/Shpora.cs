@@ -159,6 +159,7 @@ public class Sheet : Form
     readonly SheetData data;
     readonly RichTextBox editor = new RichTextBox();
     readonly Button button = new Button();
+    readonly Button minimize = new Button();
     readonly ToolTip hint = new ToolTip();
     ContextMenuStrip menu;
     public Sheet(SheetManager m, SheetData d)
@@ -194,8 +195,21 @@ public class Sheet : Form
         button.Font = new Font("Segoe UI", 13);
         button.TabStop = false;
         button.Click += ShowMenu;
+        minimize.Text = "\u2212";
+        minimize.FlatStyle = FlatStyle.Flat;
+        minimize.FlatAppearance.BorderSize = 0;
+        minimize.Font = new Font("Segoe UI", 13);
+        minimize.TabStop = false;
+        minimize.AccessibleName = "Свернуть листок";
+        minimize.Click += delegate
+        {
+            RememberBounds();
+            manager.Save();
+            WindowState = FormWindowState.Minimized;
+        };
         hint.SetToolTip(button, "Параметры");
-        Controls.Add(editor); Controls.Add(button);
+        hint.SetToolTip(minimize, "Свернуть листок");
+        Controls.Add(editor); Controls.Add(button); Controls.Add(minimize);
         ApplyStyle(); RepositionControls();
         editor.TextChanged += delegate { data.Text = editor.Text; manager.QueueSave(); };
         editor.MouseDown += delegate(object sender, MouseEventArgs e)
@@ -206,7 +220,7 @@ public class Sheet : Form
             { CopyText(false); e.SuppressKeyPress = true; }
         };
         Move += delegate { RememberBounds(); };
-        Resize += delegate { RepositionControls(); RememberBounds(); };
+        Resize += delegate { if (WindowState == FormWindowState.Normal) RepositionControls(); RememberBounds(); };
         FormClosing += delegate(object sender, FormClosingEventArgs e)
         {
             RememberBounds(); data.Text = editor.Text;
@@ -226,10 +240,13 @@ public class Sheet : Form
     {
         editor.Bounds = new Rectangle(9, 24, Math.Max(10, ClientSize.Width - 18), Math.Max(10, ClientSize.Height - 33));
         button.Bounds = new Rectangle(ClientSize.Width - 31, 3, 25, 21);
+        minimize.Bounds = new Rectangle(ClientSize.Width - 57, 3, 25, 21);
         Invalidate();
     }
     void RememberBounds()
     {
+        if (WindowState != FormWindowState.Normal) return;
+        if (Left <= -30000 || Top <= -30000) return;
         data.X = Left; data.Y = Top; data.W = Width; data.H = Height;
         manager.QueueSave();
     }
@@ -240,6 +257,7 @@ public class Sheet : Form
         try { editor.Font = new Font(data.FontName, data.FontSize, (FontStyle)data.FontStyle); }
         catch { editor.Font = new Font("Segoe UI", 12); }
         button.BackColor = BackColor; button.ForeColor = editor.ForeColor;
+        minimize.BackColor = BackColor; minimize.ForeColor = editor.ForeColor;
         Invalidate();
     }
     void CopyText(bool selection)
