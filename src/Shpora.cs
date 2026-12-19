@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Globalization;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Diagnostics;
@@ -30,6 +31,8 @@ public static class SheetStorage
 public class SheetData
 {
     public string Text = "";
+    public bool IsCalculator = false;
+    public string CalcResult = "";
     public string FontName = "Segoe UI";
     public float FontSize = 12;
     public int FontStyle = 0;
@@ -63,7 +66,9 @@ public class SheetManager : ApplicationContext
             if (last != null) Open(last); else NewSheet(null);
         }
     }
-    public void NewSheet(SheetData parent)
+    public void NewSheet(SheetData parent) { NewLeaf(parent, false); }
+    public void NewCalculator(SheetData parent) { NewLeaf(parent, true); }
+    void NewLeaf(SheetData parent, bool calculator)
     {
         SheetData d = new SheetData();
         if (parent != null)
@@ -74,6 +79,8 @@ public class SheetManager : ApplicationContext
             d.RoundedCorners = parent.RoundedCorners;
             d.FontName = parent.FontName; d.FontSize = parent.FontSize; d.FontStyle = parent.FontStyle;
         }
+        d.IsCalculator = calculator;
+        if (calculator) { d.W = Math.Max(240, d.W); d.H = Math.Max(285, d.H); }
         Data.Add(d); Open(d); Save();
     }
     public void Open(SheetData d)
@@ -238,6 +245,7 @@ public class Sheet : Form
     readonly SheetManager manager;
     readonly SheetData data;
     readonly RichTextBox editor = new RichTextBox();
+    readonly CalculatorPane calculator;
     readonly NoteButton button = new NoteButton(false);
     readonly NoteButton minimize = new NoteButton(true);
     readonly ToolTip hint = new ToolTip();
@@ -245,14 +253,14 @@ public class Sheet : Form
     public Sheet(SheetManager m, SheetData d)
     {
         manager = m; data = d;
-        Text = "Шпора";
+        Text = d.IsCalculator ? "Шпора — калькулятор" : "Шпора";
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
         TopMost = true;
         ShowInTaskbar = true;
-        MinimumSize = new Size(130, 85);
+        MinimumSize = d.IsCalculator ? new Size(210, 250) : new Size(130, 85);
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        Bounds = new Rectangle(d.X, d.Y, Math.Max(130, d.W), Math.Max(85, d.H));
+        Bounds = new Rectangle(d.X, d.Y, Math.Max(MinimumSize.Width, d.W), Math.Max(MinimumSize.Height, d.H));
         bool visible = false;
         foreach (Screen screen in Screen.AllScreens)
         {
@@ -268,7 +276,9 @@ public class Sheet : Form
         editor.Multiline = true; editor.WordWrap = true;
         editor.ScrollBars = RichTextBoxScrollBars.Vertical;
         editor.DetectUrls = false; editor.AcceptsTab = true;
-        editor.Text = d.Text ?? "";
+        editor.Text = d.IsCalculator ? "" : (d.Text ?? "");
+        if (d.IsCalculator)
+            calculator = new CalculatorPane(d, manager.QueueSave, delegate(bool selection) { CopyText(selection); });
         button.Click += ShowMenu;
         minimize.Click += delegate
         {
@@ -278,7 +288,8 @@ public class Sheet : Form
         };
         hint.SetToolTip(button, "Параметры");
         hint.SetToolTip(minimize, "Свернуть листок");
-        Controls.Add(editor); Controls.Add(button); Controls.Add(minimize);
+        if (calculator == null) Controls.Add(editor); else Controls.Add(calculator);
+        Controls.Add(button); Controls.Add(minimize);
         ApplyStyle(); RepositionControls();
         editor.TextChanged += delegate { data.Text = editor.Text; manager.QueueSave(); };
         editor.MouseDown += delegate(object sender, MouseEventArgs e)
@@ -292,7 +303,7 @@ public class Sheet : Form
         Resize += delegate { if (WindowState == FormWindowState.Normal) RepositionControls(); RememberBounds(); };
         FormClosing += delegate(object sender, FormClosingEventArgs e)
         {
-            RememberBounds(); data.Text = editor.Text;
+            RememberBounds(); if (calculator == null) data.Text = editor.Text;
             if (e.CloseReason == CloseReason.UserClosing && !manager.IsUpdating)
             { data.Closed = true; data.ClosedAt = DateTime.Now.Ticks; }
             manager.Save();
@@ -303,11 +314,12 @@ public class Sheet : Form
             hint.Dispose();
             manager.Closed(data);
         };
-        Shown += delegate { editor.Focus(); };
+        Shown += delegate { if (calculator == null) editor.Focus(); else calculator.FocusInput(); };
     }
     void RepositionControls()
     {
-        editor.Bounds = new Rectangle(9, 24, Math.Max(10, ClientSize.Width - 18), Math.Max(10, ClientSize.Height - 33));
+        Rectangle content = new Rectangle(9, 24, Math.Max(10, ClientSize.Width - 18), Math.Max(10, ClientSize.Height - 33));
+        if (calculator == null) editor.Bounds = content; else calculator.Bounds = content;
         button.Bounds = new Rectangle(ClientSize.Width - 31, 3, 25, 21);
         minimize.Bounds = new Rectangle(ClientSize.Width - 57, 3, 25, 21);
         ApplyCorners();
@@ -326,6 +338,11 @@ public class Sheet : Form
         editor.BackColor = BackColor; editor.ForeColor = Color.FromArgb(data.Ink);
         try { editor.Font = new Font(data.FontName, data.FontSize, (FontStyle)data.FontStyle); }
         catch { editor.Font = new Font("Segoe UI", 12); }
+        if (calculator != null)
+        {
+            calculator.ApplyStyle(BackColor, editor.ForeColor, editor.Font);
+            MinimumSize = calculator.MinimumLeafSize;
+        }
         button.BackColor = BackColor; button.ForeColor = editor.ForeColor;
         minimize.BackColor = BackColor; minimize.ForeColor = editor.ForeColor;
         button.Invalidate(); minimize.Invalidate();
@@ -333,7 +350,9 @@ public class Sheet : Form
     }
     void CopyText(bool selection)
     {
-        string text = selection && editor.SelectionLength > 0 ? editor.SelectedText : editor.Text;
+        string text = calculator == null ?
+            (selection && editor.SelectionLength > 0 ? editor.SelectedText : editor.Text) :
+            (selection && calculator.Input.SelectionLength > 0 ? calculator.Input.SelectedText : data.CalcResult);
         if (String.IsNullOrEmpty(text)) return;
         try { Clipboard.SetText(text); hint.Show("Скопировано", button, 0, 25, 900); }
         catch { hint.Show("Буфер обмена занят", button, 0, 25, 900); }
@@ -367,14 +386,16 @@ public class Sheet : Form
         };
         menu.Items.Add(corners);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Копировать весь текст", null, delegate { CopyText(false); });
+        menu.Items.Add(calculator == null ? "Копировать весь текст" : "Копировать результат", null, delegate { CopyText(false); });
         menu.Items.Add("Добавить листок", null, delegate { manager.NewSheet(data); });
+        menu.Items.Add("Открыть калькулятор", null, delegate { manager.NewCalculator(data); });
         ToolStripMenuItem restore = new ToolStripMenuItem("Закрытые листки");
         foreach (SheetData d in manager.Data)
         {
             if (!d.Closed) continue;
             SheetData item = d;
             string caption = String.IsNullOrWhiteSpace(d.Text) ? "Пустой листок" : d.Text.Replace("\r", " ").Replace("\n", " ");
+            if (d.IsCalculator) caption = "Калькулятор: " + (String.IsNullOrWhiteSpace(d.Text) ? "новый" : d.Text);
             if (caption.Length > 38) caption = caption.Substring(0, 38) + "...";
             restore.DropDownItems.Add(caption, null, delegate { manager.Open(item); });
         }
@@ -461,6 +482,273 @@ public class Sheet : Form
     }
 }
 
+
+
+public sealed class CalculatorPane : Panel
+{
+    readonly SheetData data;
+    readonly Action changed;
+    readonly Action<bool> copy;
+    readonly TableLayoutPanel table = new TableLayoutPanel();
+    readonly TableLayoutPanel keys = new TableLayoutPanel();
+    readonly Button result = new Button();
+    readonly List<Button> keyButtons = new List<Button>();
+    readonly ToolTip hint = new ToolTip();
+    public readonly TextBox Input = new TextBox();
+
+    public CalculatorPane(SheetData d, Action changed, Action<bool> copy)
+    {
+        data = d; this.changed = changed; this.copy = copy;
+        table.Dock = DockStyle.Fill;
+        table.Margin = new Padding(0);
+        table.Padding = new Padding(0);
+        table.RowCount = 3; table.ColumnCount = 1;
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        table.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+        table.RowStyles.Add(new RowStyle(SizeType.Absolute, 31));
+        table.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        Input.BorderStyle = BorderStyle.None;
+        Input.Dock = DockStyle.Fill;
+        Input.Margin = new Padding(2, 4, 2, 0);
+        Input.TextAlign = HorizontalAlignment.Right;
+        Input.MaxLength = 512;
+        Input.Text = data.Text ?? "";
+        Input.AccessibleName = "Выражение калькулятора";
+        hint.SetToolTip(Input, "Введите выражение и нажмите Enter или =");
+        result.Dock = DockStyle.Fill;
+        result.Margin = new Padding(0, 1, 0, 3);
+        result.FlatStyle = FlatStyle.Flat;
+        result.FlatAppearance.BorderSize = 0;
+        result.UseVisualStyleBackColor = false;
+        result.TextAlign = ContentAlignment.MiddleRight;
+        result.AutoEllipsis = true;
+        result.TabStop = false;
+        result.AccessibleName = "Результат — нажмите для копирования";
+        result.Click += delegate { copy(false); };
+        hint.SetToolTip(result, "Нажмите для копирования результата");
+        ShowResult(data.CalcResult);
+
+        keys.Dock = DockStyle.Fill;
+        keys.Margin = new Padding(0);
+        keys.RowCount = 5; keys.ColumnCount = 4;
+        for (int c = 0; c < 4; c++) keys.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
+        for (int r = 0; r < 5; r++) keys.RowStyles.Add(new RowStyle(SizeType.Percent, 20));
+        string[] labels = { "C", "(", ")", "⌫", "7", "8", "9", "÷", "4", "5", "6", "×", "1", "2", "3", "−", "0", ",", "=", "+" };
+        for (int i = 0; i < labels.Length; i++)
+        {
+            string key = labels[i];
+            Button b = new Button();
+            b.Text = key;
+            b.Dock = DockStyle.Fill;
+            b.Margin = new Padding(1);
+            b.Padding = new Padding(0);
+            b.FlatStyle = FlatStyle.Flat;
+            b.FlatAppearance.BorderSize = 1;
+            b.UseVisualStyleBackColor = false;
+            b.TabStop = false;
+            b.Click += delegate { Press(key); };
+            keyButtons.Add(b);
+            keys.Controls.Add(b, i % 4, i / 4);
+        }
+        table.Controls.Add(Input, 0, 0);
+        table.Controls.Add(result, 0, 1);
+        table.Controls.Add(keys, 0, 2);
+        Controls.Add(table);
+
+        Input.TextChanged += delegate
+        {
+            data.Text = Input.Text;
+            data.CalcResult = "";
+            ShowResult("");
+            changed();
+        };
+        Input.KeyDown += delegate(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Enter)
+            { Calculate(); e.SuppressKeyPress = true; }
+            else if (e.Control && e.Shift && e.KeyCode == Keys.C)
+            { copy(false); e.SuppressKeyPress = true; }
+            else if (e.KeyCode == Keys.Escape)
+            { Press("C"); e.SuppressKeyPress = true; }
+        };
+        Input.KeyPress += delegate(object sender, KeyPressEventArgs e)
+        {
+            if (e.KeyChar == '=') { Calculate(); e.Handled = true; }
+        };
+        Input.MouseDown += delegate(object sender, MouseEventArgs e)
+        { if (e.Button == MouseButtons.Middle) copy(true); };
+        Disposed += delegate { hint.Dispose(); };
+    }
+
+    public Size MinimumLeafSize
+    {
+        get
+        {
+            int row = Math.Max(Input.PreferredHeight + 8, 30);
+            int keyHeight = Math.Max(29, TextRenderer.MeasureText("0", keys.Font).Height + 8);
+            int keyWidth = Math.Max(44, TextRenderer.MeasureText("⌫", keys.Font).Width + 12);
+            return new Size(Math.Max(210, keyWidth * 4 + 22), Math.Max(250, row * 2 + keyHeight * 5 + 36));
+        }
+    }
+
+    static Color Blend(Color paper, Color ink, int percent)
+    {
+        return Color.FromArgb((paper.R * (100-percent) + ink.R * percent) / 100,
+            (paper.G * (100-percent) + ink.G * percent) / 100,
+            (paper.B * (100-percent) + ink.B * percent) / 100);
+    }
+
+    public void ApplyStyle(Color paper, Color ink, Font font)
+    {
+        BackColor = table.BackColor = keys.BackColor = paper;
+        ForeColor = ink;
+        Font = font;
+        Input.Font = result.Font = font;
+        Input.BackColor = result.BackColor = paper;
+        Input.ForeColor = result.ForeColor = ink;
+        result.FlatAppearance.MouseOverBackColor = Blend(paper, ink, 8);
+        result.FlatAppearance.MouseDownBackColor = Blend(paper, ink, 18);
+        int row = Math.Max(Input.PreferredHeight + 8, 30);
+        table.RowStyles[0].Height = row;
+        table.RowStyles[1].Height = row;
+        keys.Font = font;
+        foreach (Button b in keyButtons)
+        {
+            b.Font = font; b.ForeColor = ink;
+            b.BackColor = Blend(paper, ink, b.Text == "=" ? 22 : 6);
+            b.FlatAppearance.BorderColor = Blend(paper, ink, 17);
+            b.FlatAppearance.MouseOverBackColor = Blend(paper, ink, 15);
+            b.FlatAppearance.MouseDownBackColor = Blend(paper, ink, 27);
+        }
+    }
+
+    public void FocusInput() { Input.Focus(); Input.SelectionStart = Input.TextLength; }
+
+    void ShowResult(string value)
+    {
+        result.Text = String.IsNullOrEmpty(value) ? "= " : "= " + value;
+    }
+
+    void Press(string key)
+    {
+        if (key == "=") Calculate();
+        else if (key == "C")
+        {
+            Input.Clear();
+            data.CalcResult = "";
+            ShowResult("");
+            changed();
+        }
+        else if (key == "⌫")
+        {
+            if (Input.SelectionLength > 0) Input.SelectedText = "";
+            else if (Input.SelectionStart > 0)
+            {
+                int index = Input.SelectionStart;
+                Input.Select(index - 1, 1);
+                Input.SelectedText = "";
+            }
+        }
+        else Input.SelectedText = key;
+        Input.Focus();
+    }
+
+    void Calculate()
+    {
+        try
+        {
+            decimal value = ExpressionCalculator.Evaluate(Input.Text);
+            data.CalcResult = value.ToString("G29", CultureInfo.CurrentCulture);
+            ShowResult(data.CalcResult);
+        }
+        catch (Exception ex)
+        {
+            data.CalcResult = "";
+            result.Text = "Ошибка: " + ex.Message;
+        }
+        changed();
+    }
+}
+
+static class ExpressionCalculator
+{
+    public static decimal Evaluate(string expression)
+    {
+        if (String.IsNullOrWhiteSpace(expression)) throw new FormatException("пустое выражение");
+        if (expression.Length > 512) throw new FormatException("слишком длинное выражение");
+        Parser p = new Parser(expression);
+        decimal value = p.Expression();
+        if (!p.End) throw new FormatException("проверьте выражение");
+        return value;
+    }
+    sealed class Parser
+    {
+        readonly string s;
+        int pos;
+        public Parser(string text) { s = text; }
+        void Skip() { while (pos < s.Length && Char.IsWhiteSpace(s[pos])) pos++; }
+        public bool End { get { Skip(); return pos == s.Length; } }
+        bool Take(char c)
+        {
+            Skip();
+            if (pos >= s.Length || s[pos] != c) return false;
+            pos++; return true;
+        }
+        public decimal Expression()
+        {
+            decimal left = Term();
+            while (true)
+            {
+                if (Take('+')) left += Term();
+                else if (Take('-') || Take('−')) left -= Term();
+                else return left;
+            }
+        }
+        decimal Term()
+        {
+            decimal left = Unary();
+            while (true)
+            {
+                if (Take('*') || Take('×')) left *= Unary();
+                else if (Take('/') || Take('÷')) left /= Unary();
+                else return left;
+            }
+        }
+        decimal Unary()
+        {
+            if (Take('+')) return Unary();
+            if (Take('-') || Take('−')) return -Unary();
+            decimal value = Primary();
+            while (Take('%')) value /= 100;
+            return value;
+        }
+        decimal Primary()
+        {
+            if (Take('('))
+            {
+                decimal nested = Expression();
+                if (!Take(')')) throw new FormatException("закройте скобку");
+                return nested;
+            }
+            Skip();
+            int start = pos;
+            bool sep = false;
+            while (pos < s.Length)
+            {
+                char c = s[pos];
+                if (c >= '0' && c <= '9') pos++;
+                else if ((c == '.' || c == ',') && !sep) { sep = true; pos++; }
+                else break;
+            }
+            decimal number;
+            if (pos == start || !Decimal.TryParse(s.Substring(start, pos-start).Replace(',', '.'),
+                NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out number))
+                throw new FormatException("ожидалось число");
+            return number;
+        }
+    }
+}
 
 public class UpdateDialog : Form
 {
@@ -839,18 +1127,27 @@ static class Program
 {
     static int SelfTest()
     {
+        if (ExpressionCalculator.Evaluate("2+3*4") != 14m ||
+            ExpressionCalculator.Evaluate("(2+3)×4") != 20m ||
+            ExpressionCalculator.Evaluate("-2,5×4+10%") != -9.9m ||
+            ExpressionCalculator.Evaluate("0.1+0.2") != 0.3m) return 5;
+        try { ExpressionCalculator.Evaluate("4/0"); return 6; }
+        catch (DivideByZeroException) { }
+        try { ExpressionCalculator.Evaluate("(1+2"); return 7; }
+        catch (FormatException) { }
         if (UpdateDialog.ParseTag("v1.2.3") != new Version(1, 2, 3)) return 3;
         string testHash = new string('a', 64);
         if (UpdateDialog.ParseChecksum(testHash + "  Shpora-Setup.exe\r\n", "Shpora-Setup.exe") != testHash) return 4;
         List<SheetData> source = new List<SheetData>();
         source.Add(new SheetData { Text = "Строка 1\r\nСтрока 2", X = -250, FontSize = 15, RoundedCorners = true, Closed = true });
+        source.Add(new SheetData { IsCalculator = true, Text = "2+3", CalcResult = "5" });
         XmlSerializer serializer = new XmlSerializer(typeof(List<SheetData>));
         using (MemoryStream stream = new MemoryStream())
         {
             SheetStorage.Write(stream, source);
             stream.Position = 0;
             List<SheetData> result = (List<SheetData>)serializer.Deserialize(stream);
-            return result.Count == 1 && result[0].Text == source[0].Text && result[0].X == -250 && result[0].FontSize == 15 && result[0].RoundedCorners && result[0].Closed ? 0 : 1;
+            return result.Count == 2 && result[1].IsCalculator && result[1].Text == "2+3" && result[1].CalcResult == "5" && !result[0].IsCalculator && result[0].Text == source[0].Text && result[0].X == -250 && result[0].FontSize == 15 && result[0].RoundedCorners && result[0].Closed ? 0 : 1;
         }
     }
     [STAThread]
