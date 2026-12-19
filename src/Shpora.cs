@@ -51,11 +51,19 @@ public class SheetManager : ApplicationContext
     readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
     readonly string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Shpora");
     bool saveWarning, readFailed;
+    bool threadExiting;
+    readonly NotifyIcon tray = new NotifyIcon();
+    readonly ContextMenuStrip trayMenu = new ContextMenuStrip();
+    readonly ToolStripMenuItem trayToggle = new ToolStripMenuItem("Свернуть все листки в трей");
+    Icon trayIcon;
+    DateTime lastTrayClick = DateTime.MinValue;
+    public bool IsExiting { get; private set; }
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     public SheetManager()
     {
         timer.Interval = 350;
         timer.Tick += delegate { timer.Stop(); Save(); };
+        SetupTray();
         Load();
         foreach (SheetData d in Data) if (!d.Closed) Open(d);
         if (windows.Count == 0)
@@ -66,6 +74,84 @@ public class SheetManager : ApplicationContext
             if (last != null) Open(last); else NewSheet(null);
         }
     }
+    void SetupTray()
+    {
+        trayIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        if (trayIcon == null) trayIcon = (Icon)SystemIcons.Application.Clone();
+        tray.Icon = trayIcon;
+        tray.Text = "Шпора";
+        trayMenu.Items.Add(trayToggle);
+        trayToggle.Click += delegate { ToggleAllSheets(); };
+        trayMenu.Items.Add(new ToolStripSeparator());
+        trayMenu.Items.Add("Выход", null, delegate
+        {
+            if (!Save()) return;
+            IsExiting = true;
+            Application.Exit();
+        });
+        trayMenu.Opening += delegate
+        {
+            trayToggle.Text = AnySheetVisible() ? "Свернуть все листки в трей" : "Показать все листки";
+        };
+        tray.ContextMenuStrip = trayMenu;
+        tray.MouseClick += delegate(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            DateTime now = DateTime.UtcNow;
+            if ((now - lastTrayClick).TotalMilliseconds < 300) return;
+            lastTrayClick = now;
+            ToggleAllSheets();
+        };
+        tray.Visible = true;
+    }
+
+    bool AnySheetVisible()
+    {
+        foreach (Sheet f in windows.Values)
+            if (!f.IsDisposed && f.Visible) return true;
+        return false;
+    }
+
+    public void HideAllSheets()
+    {
+        Save();
+        foreach (Sheet f in new List<Sheet>(windows.Values))
+            if (!f.IsDisposed) f.Hide();
+        trayToggle.Text = "Показать все листки";
+    }
+
+    public void ShowAllSheets()
+    {
+        Sheet last = null;
+        foreach (Sheet f in new List<Sheet>(windows.Values))
+        {
+            if (f.IsDisposed) continue;
+            f.WindowState = FormWindowState.Normal;
+            f.Show();
+            last = f;
+        }
+        if (last != null) last.Activate();
+        trayToggle.Text = "Свернуть все листки в трей";
+    }
+
+    void ToggleAllSheets()
+    {
+        if (AnySheetVisible()) HideAllSheets();
+        else ShowAllSheets();
+    }
+
+    protected override void ExitThreadCore()
+    {
+        if (threadExiting) return;
+        threadExiting = true;
+        timer.Stop();
+        tray.Visible = false;
+        tray.Dispose();
+        trayMenu.Dispose();
+        if (trayIcon != null) trayIcon.Dispose();
+        base.ExitThreadCore();
+    }
+
     public void NewSheet(SheetData parent) { NewLeaf(parent, false); }
     public void NewCalculator(SheetData parent) { NewLeaf(parent, true); }
     void NewLeaf(SheetData parent, bool calculator)
@@ -304,7 +390,7 @@ public class Sheet : Form
         FormClosing += delegate(object sender, FormClosingEventArgs e)
         {
             RememberBounds(); if (calculator == null) data.Text = editor.Text;
-            if (e.CloseReason == CloseReason.UserClosing && !manager.IsUpdating)
+            if (e.CloseReason == CloseReason.UserClosing && !manager.IsUpdating && !manager.IsExiting)
             { data.Closed = true; data.ClosedAt = DateTime.Now.Ticks; }
             manager.Save();
         };
@@ -389,6 +475,7 @@ public class Sheet : Form
         menu.Items.Add(calculator == null ? "Копировать весь текст" : "Копировать результат", null, delegate { CopyText(false); });
         menu.Items.Add("Добавить листок", null, delegate { manager.NewSheet(data); });
         menu.Items.Add("Открыть калькулятор", null, delegate { manager.NewCalculator(data); });
+        menu.Items.Add("Свернуть все листки в трей", null, delegate { manager.HideAllSheets(); });
         ToolStripMenuItem restore = new ToolStripMenuItem("Закрытые листки");
         foreach (SheetData d in manager.Data)
         {
