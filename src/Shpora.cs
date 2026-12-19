@@ -749,13 +749,30 @@ public sealed class PickerPane : Panel
             100 * (1-r-k)/(1-k), 100 * (1-g-k)/(1-k), 100 * (1-b-k)/(1-k), 100 * k);
     }
     int RowHeight { get { return Math.Max(23, TextRenderer.MeasureText("M", hex.Font).Height + 4); } }
+    public static int HistoryColumns(int contentWidth, int chip)
+    {
+        return Math.Max(1, (contentWidth-2)/(chip+2));
+    }
+
+    public static int HistoryRows(int count, int contentWidth, int chip)
+    {
+        int columns = HistoryColumns(contentWidth, chip);
+        return (Math.Max(0,count)+columns-1)/columns;
+    }
+
     public Size MinimumLeafSize
     {
         get
         {
             int row = RowHeight, chip = row + 2, side = 3 * row;
-            int text = TextRenderer.MeasureText("CMYK 100.100.100.100", hex.Font).Width;
-            return new Size(Math.Max(285, Math.Max(10*(chip+2)+22,side+text+34)), 4*row+2*chip+70);
+            int text = Math.Max(TextRenderer.MeasureText(hex.Text,hex.Font).Width,
+                Math.Max(TextRenderer.MeasureText(rgb.Text,rgb.Font).Width,TextRenderer.MeasureText(cmyk.Text,cmyk.Font).Width));
+            int clearWidth = Math.Max(side+20,TextRenderer.MeasureText("Очистить",clear.Font).Width+26);
+            int minWidth = Math.Max(180,Math.Max(side+12+text+22,clearWidth+24));
+            int contentWidth = Math.Max(minWidth-18,ClientSize.Width);
+            int rows=HistoryRows(data.PickerHistory.Count,contentWidth,chip);
+            int historyHeight=rows==0?0:9+rows*chip+(rows-1)*2;
+            return new Size(minWidth,4*row+17+historyHeight+39);
         }
     }
 
@@ -772,9 +789,15 @@ public sealed class PickerPane : Panel
         int clearWidth=Math.Max(side+20,TextRenderer.MeasureText("Очистить",clear.Font).Width+26);
         clear.Bounds=new Rectangle(2,clearY,clearWidth,row+6);
         int chip=row+2, gap=2, start=clear.Bottom+9;
-        int columns=Math.Max(1,(ClientSize.Width-4+gap)/(chip+gap));
+        int columns=HistoryColumns(ClientSize.Width,chip);
         for(int i=0;i<samples.Count;i++)
             samples[i].Bounds=new Rectangle(2+i%columns*(chip+gap),start+i/columns*(chip+gap),chip,chip);
+        Form owner=FindForm();
+        if(owner!=null)
+        {
+            Size min=MinimumLeafSize;
+            if(owner.MinimumSize!=min) owner.MinimumSize=min;
+        }
     }
 
     public void ApplyStyle(Color paper, Color ink, Font font)
@@ -1615,6 +1638,7 @@ static class Program
     static int SelfTest()
     {
         if (PickerPane.HexCode(Color.FromArgb(26, 43, 252)) != "#1A2BFC") return 8;
+        if (PickerPane.HistoryRows(20, 200, 25) != 3 || PickerPane.HistoryRows(4, 200, 25) != 1 || PickerPane.HistoryRows(0, 100, 25) != 0) return 10;
         if (ExpressionCalculator.Evaluate("2+3*4") != 14m ||
             ExpressionCalculator.Evaluate("(2+3)×4") != 20m ||
             ExpressionCalculator.Evaluate("-2,5×4+10%") != -9.9m ||
