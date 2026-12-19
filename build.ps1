@@ -30,10 +30,24 @@ using System.Reflection;
 [assembly: AssemblyFileVersion("$version.0")]
 "@ | Set-Content build\Version.cs -Encoding UTF8
 
+
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+function Get-PinnedBundle([string]$Url,[string]$Path,[string]$Sha256) {
+    if (!(Test-Path $Path) -or ((Get-FileHash $Path -Algorithm SHA256).Hash -ne $Sha256)) {
+        Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Path
+    }
+    if ((Get-FileHash $Path -Algorithm SHA256).Hash -ne $Sha256) {
+        throw "Unexpected SHA256 for $Path"
+    }
+}
+Get-PinnedBundle 'https://github.com/chocolate-doom/chocolate-doom/releases/download/chocolate-doom-3.1.1/chocolate-doom-3.1.1-win64.zip' 'build\doom-engine.zip' '58c34c61ae954493fce5ff01fd553898240a0de25658aa97b43ac9510c49581f'
+Get-PinnedBundle 'https://github.com/freedoom/freedoom/releases/download/v0.13.0/freedoom-0.13.0.zip' 'build\doom-data.zip' '3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59'
+Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/chocolate-doom/chocolate-doom/archive/refs/tags/chocolate-doom-3.1.1.zip' -OutFile 'build\doom-source.zip'
+
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (!(Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
 if (!(Test-Path $csc)) { throw 'Microsoft .NET Framework compiler not found' }
-& $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 /win32icon:build\shpora.ico /out:dist\Shpora-Portable.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Xml.dll /reference:System.Web.Extensions.dll src\Shpora.cs build\Version.cs
+& $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 /win32icon:build\shpora.ico /out:dist\Shpora-Portable.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Xml.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll "/resource:build\doom-engine.zip,Shpora.Doom.Engine.zip" "/resource:build\doom-data.zip,Shpora.Doom.Data.zip" "/resource:build\doom-source.zip,Shpora.Doom.Source.zip" "/resource:THIRD-PARTY-NOTICES.txt,Shpora.Doom.Notices.txt" src\Shpora.cs build\Version.cs
 if ($LASTEXITCODE -ne 0) { throw 'Compilation failed' }
 $test = Start-Process -FilePath (Join-Path $PWD 'dist\Shpora-Portable.exe') -ArgumentList '--self-test' -Wait -PassThru
 if ($test.ExitCode -ne 0) { throw 'Persistence self-test failed' }

@@ -274,7 +274,7 @@ public class SheetManager : ApplicationContext
         if (doom && parent != null && parent.IsDoom) { d.DoomExecutable = parent.DoomExecutable; d.DoomWad = parent.DoomWad; }
         if (calculator) { d.W = Math.Max(240, d.W); d.H = Math.Max(285, d.H); }
         if (picker) { d.W = Math.Max(265, d.W); d.H = Math.Max(200, d.H); }
-        if (doom) { d.W = Math.Max(320, d.W); d.H = Math.Max(235, d.H); }
+        if (doom) { d.W = Math.Max(480, d.W); d.H = Math.Max(380, d.H); }
         Data.Add(d); Open(d); Save();
     }
     public void Open(SheetData d)
@@ -503,6 +503,7 @@ public class Sheet : Form
         Resize += delegate { if (WindowState == FormWindowState.Normal) RepositionControls(); RememberBounds(); };
         FormClosing += delegate(object sender, FormClosingEventArgs e)
         {
+            if (doom != null) doom.BeforeSheetClose();
             RememberBounds(); if (calculator == null && picker == null && doom == null) data.Text = editor.Text;
             if (e.CloseReason == CloseReason.UserClosing && !manager.IsUpdating && !manager.IsExiting)
             { data.Closed = true; data.ClosedAt = DateTime.Now.Ticks; }
@@ -1080,149 +1081,351 @@ sealed class ScreenPicker : Form
     }
 }
 
+static class DoomBundle
+{
+    const string EngineResource="Shpora.Doom.Engine.zip", DataResource="Shpora.Doom.Data.zip",
+        SourceResource="Shpora.Doom.Source.zip", NoticeResource="Shpora.Doom.Notices.txt";
+    const string BundleName="chocolate-3.1.1-freedoom-0.13.0";
+
+    static Stream OpenResource(string name)
+    {
+        Stream stream=typeof(DoomBundle).Assembly.GetManifestResourceStream(name);
+        if(stream==null) throw new IOException("Не найден компонент игрового комплекта: "+name);
+        return stream;
+    }
+    static bool HasEntry(string archive,string filename)
+    {
+        using(Stream stream=OpenResource(archive))
+        using(System.IO.Compression.ZipArchive zip=new System.IO.Compression.ZipArchive(stream,System.IO.Compression.ZipArchiveMode.Read))
+            foreach(System.IO.Compression.ZipArchiveEntry e in zip.Entries)
+                if(String.Equals(e.Name,filename,StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+    public static bool VerifyResources()
+    {
+        try
+        {
+            using(Stream src=OpenResource(SourceResource))
+            using(Stream notices=OpenResource(NoticeResource))
+                if(src.Length==0 || notices.Length==0) return false;
+            return HasEntry(EngineResource,"chocolate-doom.exe") && HasEntry(DataResource,"freedoom2.wad");
+        }
+        catch {return false;}
+    }
+    static void CopyResource(string name,string destination)
+    {
+        using(Stream input=OpenResource(name))
+        using(FileStream output=File.Create(destination)) input.CopyTo(output);
+    }
+    static void Extract(string name,string target)
+    {
+        Directory.CreateDirectory(target);
+        string root=Path.GetFullPath(target).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar;
+        using(Stream stream=OpenResource(name))
+        using(System.IO.Compression.ZipArchive zip=new System.IO.Compression.ZipArchive(stream,System.IO.Compression.ZipArchiveMode.Read))
+        {
+            long expanded=0;
+            foreach(System.IO.Compression.ZipArchiveEntry entry in zip.Entries)
+            {
+                expanded+=entry.Length;
+                if(expanded>500000000L) throw new InvalidDataException("Слишком большой игровой архив.");
+                string path=Path.GetFullPath(Path.Combine(root,entry.FullName.Replace('/',Path.DirectorySeparatorChar)));
+                if(!path.StartsWith(root,StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Недопустимый путь игрового архива.");
+                if(String.IsNullOrEmpty(entry.Name)){Directory.CreateDirectory(path);continue;}
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                using(Stream input=entry.Open())
+                using(FileStream output=new FileStream(path,FileMode.CreateNew,FileAccess.Write)) input.CopyTo(output);
+            }
+        }
+    }
+    static string Find(string root,string name)
+    {
+        if(!Directory.Exists(root)) return null;
+        string[] files=Directory.GetFiles(root,name,SearchOption.AllDirectories);
+        return files.Length==1?files[0]:null;
+    }
+    static string[] Paths(string dir)
+    {
+        string exe=Find(Path.Combine(dir,"engine"),"chocolate-doom.exe");
+        string wad=Find(Path.Combine(dir,"data"),"freedoom2.wad");
+        if(exe==null||wad==null||!File.Exists(Path.Combine(dir,"chocolate-doom-source.zip"))||
+            !File.Exists(Path.Combine(dir,"THIRD-PARTY-NOTICES.txt"))) return null;
+        return new string[]{exe,wad,dir};
+    }
+    public static string[] Ensure()
+    {
+        string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Shpora","games");
+        Directory.CreateDirectory(root);
+        string dir=Path.Combine(root,BundleName);
+        string[] existing=Paths(dir);
+        if(existing!=null) return existing;
+        string staging=Path.Combine(root,BundleName+"-staging-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(staging);
+        // Keep upstream binaries, notices, and corresponding engine source available together.
+        Extract(EngineResource,Path.Combine(staging,"engine"));
+        Extract(DataResource,Path.Combine(staging,"data"));
+        CopyResource(SourceResource,Path.Combine(staging,"chocolate-doom-source.zip"));
+        CopyResource(NoticeResource,Path.Combine(staging,"THIRD-PARTY-NOTICES.txt"));
+        if(Paths(staging)==null) throw new IOException("Неполный игровой комплект.");
+        if(Directory.Exists(dir)) dir=Path.Combine(root,BundleName+"-repair-"+Guid.NewGuid().ToString("N"));
+        Directory.Move(staging,dir);
+        return Paths(dir);
+    }
+}
+
 public sealed class DoomPane : Panel
 {
     readonly SheetData data;
     readonly Func<bool> save;
-    readonly Label title = new Label(), engineLabel = new Label(), wadLabel = new Label(), status = new Label();
-    readonly TextBox engine = new TextBox(), wad = new TextBox();
-    readonly Button browseEngine = new Button(), browseWad = new Button(), play = new Button();
-    readonly ToolTip hint = new ToolTip();
-    readonly System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer();
+    readonly Label title=new Label(), engineLabel=new Label(), wadLabel=new Label(), status=new Label();
+    readonly TextBox engine=new TextBox(), wad=new TextBox();
+    readonly Button browseEngine=new Button(), browseWad=new Button(), play=new Button(),
+        files=new Button(), defaultGame=new Button(), licenses=new Button();
+    readonly Panel host=new Panel();
+    readonly ToolTip hint=new ToolTip();
+    readonly System.Windows.Forms.Timer poll=new System.Windows.Forms.Timer();
     Process game;
+    IntPtr gameWindow=IntPtr.Zero;
+    int originalStyle, originalExStyle, polls;
+    bool preparing, configuring, attached;
 
-    public DoomPane(SheetData sheet, Func<bool> persist)
+    const int GWL_STYLE=-16,GWL_EXSTYLE=-20;
+    const int WS_CHILD=0x40000000,WS_VISIBLE=0x10000000;
+    const int WS_POPUP=unchecked((int)0x80000000),WS_CAPTION=0x00C00000,WS_THICKFRAME=0x00040000;
+    const int WS_SYSMENU=0x00080000,WS_MINIMIZEBOX=0x00020000,WS_MAXIMIZEBOX=0x00010000,WS_EX_APPWINDOW=0x00040000;
+    const uint SWP_FRAMECHANGED=0x0020,SWP_NOACTIVATE=0x0010,SWP_SHOWWINDOW=0x0040;
+    [DllImport("user32.dll")] static extern IntPtr SetParent(IntPtr child,IntPtr parent);
+    [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr window);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr window,int index);
+    [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr window,int index,int value);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window,IntPtr after,int x,int y,int w,int h,uint flags);
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr window);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window,uint msg,IntPtr wparam,IntPtr lparam);
+
+    public DoomPane(SheetData sheet,Func<bool> persist)
     {
-        data = sheet; save = persist;
-        title.Text = "DOOM"; title.AutoEllipsis = true;
-        engineLabel.Text = "Движок (.exe)"; wadLabel.Text = "Игровой файл (.wad)";
-        engine.ReadOnly = wad.ReadOnly = true;
-        engine.BorderStyle = wad.BorderStyle = BorderStyle.FixedSingle;
-        engine.Text = data.DoomExecutable ?? ""; wad.Text = data.DoomWad ?? "";
-        browseEngine.Text = browseWad.Text = "…"; play.Text = "Играть";
-        Button[] buttons = new Button[] { browseEngine, browseWad, play };
-        foreach (Button button in buttons)
+        data=sheet;save=persist;
+        title.Text="DOOM / Freedoom"; title.AutoEllipsis=true;
+        engineLabel.Text="Движок (.exe)";wadLabel.Text="Игровой файл (.wad)";
+        engine.ReadOnly=wad.ReadOnly=true;
+        engine.BorderStyle=wad.BorderStyle=BorderStyle.FixedSingle;
+        browseEngine.Text=browseWad.Text="…";play.Text="Играть";
+        files.Text="Файлы…";defaultGame.Text="Встроенная игра";licenses.Text="Лицензии";
+        foreach(Button button in new Button[]{browseEngine,browseWad,play,files,defaultGame,licenses})
         {
-            button.FlatStyle = FlatStyle.Flat; button.UseVisualStyleBackColor = false;
-            button.Cursor = Cursors.Hand;
+            button.FlatStyle=FlatStyle.Flat;button.UseVisualStyleBackColor=false;button.Cursor=Cursors.Hand;
         }
-        browseEngine.AccessibleName = "Выбрать установленный движок";
-        browseWad.AccessibleName = "Выбрать собственный WAD";
-        play.AccessibleName = "Запустить игру";
-        status.AutoEllipsis = true;
-        Controls.AddRange(new Control[]{title,engineLabel,wadLabel,engine,wad,browseEngine,browseWad,play,status});
-        browseEngine.Click += delegate { Choose(true); };
-        browseWad.Click += delegate { Choose(false); };
-        play.Click += delegate { StartGame(); };
-        Resize += delegate { Arrange(); };
-        poll.Interval = 700;
-        poll.Tick += delegate { ObserveGame(); };
-        Disposed += delegate
+        status.AutoEllipsis=true;
+        host.BackColor=Color.Black;host.Visible=false;host.TabStop=true;
+        Controls.AddRange(new Control[]{host,title,engineLabel,wadLabel,engine,wad,browseEngine,browseWad,play,files,defaultGame,licenses,status});
+        browseEngine.Click+=delegate{Choose(true);};
+        browseWad.Click+=delegate{Choose(false);};
+        files.Click+=delegate{configuring=!configuring;RefreshUi();};
+        defaultGame.Click+=delegate{data.DoomExecutable="";data.DoomWad="";save();RefreshUi();};
+        licenses.Click+=delegate{Prepare(false);};
+        play.Click+=delegate{if(game!=null) RequestGameClose();else Prepare(true);};
+        Resize+=delegate{Arrange();};
+        host.Resize+=delegate{FitGame();};
+        poll.Interval=120;poll.Tick+=delegate{ObserveGame();};
+        Disposed+=delegate
         {
-            poll.Stop(); poll.Dispose(); hint.Dispose();
-            if (game != null) { game.Dispose(); game = null; }
+            poll.Stop();poll.Dispose();hint.Dispose();
+            BeforeSheetClose();
         };
-        RefreshPaths();
-        status.Text = "Запуск в отдельном окне";
+        RefreshUi();status.Text="Готово к запуску";
     }
 
-    int H { get { return Math.Max(24,TextRenderer.MeasureText("M",Font).Height+7); } }
+    int H{get{return Math.Max(24,TextRenderer.MeasureText("M",Font).Height+7);}}
     public Size MinimumLeafSize
     {
-        get { return new Size(Math.Max(280,TextRenderer.MeasureText("Игровой файл (.wad)",Font).Width+38),H*7+66); }
+        get{return new Size(Math.Max(300,TextRenderer.MeasureText("Встроенная игра",Font).Width+50),
+            configuring?H*9+55:Math.Max(240,H*4+65));}
     }
 
+    void RefreshUi()
+    {
+        bool running=game!=null;
+        title.Visible=!running;files.Visible=!running&&!preparing;licenses.Visible=!running&&!preparing;
+        bool settings=!running&&configuring&&!preparing;
+        engineLabel.Visible=wadLabel.Visible=engine.Visible=wad.Visible=browseEngine.Visible=browseWad.Visible=defaultGame.Visible=settings;
+        host.Visible=running;
+        play.Text=running?"Закрыть игру":"Играть";
+        play.Enabled=!preparing;
+        engine.Text=data.DoomExecutable??"";wad.Text=data.DoomWad??"";
+        hint.SetToolTip(engine,engine.Text);hint.SetToolTip(wad,wad.Text);
+        Arrange();
+        Form owner=FindForm();
+        if(owner!=null&&owner.MinimumSize!=MinimumLeafSize)owner.MinimumSize=MinimumLeafSize;
+    }
     void Arrange()
     {
-        int h=H, w=Math.Max(20,ClientSize.Width-4), btn=h+10;
-        title.Bounds = new Rectangle(2,0,w,h);
-        engineLabel.Bounds = new Rectangle(2,h+3,w,h);
-        engine.Bounds = new Rectangle(2,2*h+3,Math.Max(5,w-btn-5),h);
-        browseEngine.Bounds = new Rectangle(w-btn+2,2*h+3,btn,h);
-        wadLabel.Bounds = new Rectangle(2,3*h+8,w,h);
-        wad.Bounds = new Rectangle(2,4*h+8,Math.Max(5,w-btn-5),h);
-        browseWad.Bounds = new Rectangle(w-btn+2,4*h+8,btn,h);
-        play.Bounds = new Rectangle(2,5*h+15,w,h+6);
-        status.Bounds = new Rectangle(2,6*h+25,w,h);
+        int h=H,w=Math.Max(20,ClientSize.Width-4),btn=h+10;
+        if(game!=null)
+        {
+            play.Bounds=new Rectangle(2,0,Math.Max(110,w/2),h);
+            status.Bounds=new Rectangle(play.Right+4,0,Math.Max(1,w-play.Width-4),h);
+            host.Bounds=new Rectangle(0,h+4,ClientSize.Width,Math.Max(1,ClientSize.Height-h-4));
+            FitGame();return;
+        }
+        title.Bounds=new Rectangle(2,0,w,h);
+        status.Bounds=new Rectangle(2,h+4,w,h);
+        play.Bounds=new Rectangle(2,2*h+9,w,h+6);
+        files.Bounds=new Rectangle(2,3*h+20,Math.Max(60,w/2-3),h);
+        licenses.Bounds=new Rectangle(files.Right+5,3*h+20,Math.Max(60,w-files.Width-5),h);
+        int y=4*h+26;
+        engineLabel.Bounds=new Rectangle(2,y,w,h);
+        engine.Bounds=new Rectangle(2,y+h,Math.Max(5,w-btn-5),h);
+        browseEngine.Bounds=new Rectangle(w-btn+2,y+h,btn,h);
+        wadLabel.Bounds=new Rectangle(2,y+2*h+3,w,h);
+        wad.Bounds=new Rectangle(2,y+3*h+3,Math.Max(5,w-btn-5),h);
+        browseWad.Bounds=new Rectangle(w-btn+2,y+3*h+3,btn,h);
+        defaultGame.Bounds=new Rectangle(2,y+4*h+7,w,h);
     }
-
-    public void ApplyStyle(Color paper, Color ink, Font font)
+    public void ApplyStyle(Color paper,Color ink,Font font)
     {
-        BackColor=paper; ForeColor=ink; Font=font;
+        BackColor=paper;ForeColor=ink;Font=font;
         foreach(Control c in Controls)
         {
-            c.Font=font; c.BackColor=paper; c.ForeColor=ink;
-            Button b=c as Button;
-            if(b!=null) b.FlatAppearance.BorderColor=ink;
+            if(c==host)continue;
+            c.Font=font;c.BackColor=paper;c.ForeColor=ink;
+            Button b=c as Button;if(b!=null)b.FlatAppearance.BorderColor=ink;
         }
         Arrange();
     }
-
     void Choose(bool executable)
     {
         using(OpenFileDialog dialog=new OpenFileDialog())
         {
-            dialog.Title=executable?"Укажите установленный Doom-совместимый движок":"Укажите собственный IWAD";
+            dialog.Title=executable?"Укажите установленный совместимый движок":"Укажите собственный IWAD";
             dialog.Filter=executable?"Приложение Windows (*.exe)|*.exe":"Игровой файл WAD (*.wad)|*.wad";
-            dialog.CheckFileExists=true; dialog.Multiselect=false;
+            dialog.CheckFileExists=true;dialog.Multiselect=false;
             string current=executable?data.DoomExecutable:data.DoomWad;
-            if(!String.IsNullOrEmpty(current) && File.Exists(current)) dialog.FileName=current;
-            if(dialog.ShowDialog(FindForm())!=DialogResult.OK) return;
-            if(executable) data.DoomExecutable=dialog.FileName;
-            else data.DoomWad=dialog.FileName;
-            RefreshPaths(); save();
+            if(!String.IsNullOrEmpty(current)&&File.Exists(current))dialog.FileName=current;
+            if(dialog.ShowDialog(FindForm())!=DialogResult.OK)return;
+            if(executable)data.DoomExecutable=dialog.FileName;else data.DoomWad=dialog.FileName;
+            save();RefreshUi();
         }
     }
-
-    void RefreshPaths()
-    {
-        engine.Text=data.DoomExecutable??""; wad.Text=data.DoomWad??"";
-        hint.SetToolTip(engine,engine.Text);
-        hint.SetToolTip(wad,wad.Text);
-        play.Enabled=game==null && File.Exists(engine.Text) && File.Exists(wad.Text);
-    }
-
     internal static string BuildArguments(string wadPath)
     {
-        if (String.IsNullOrWhiteSpace(wadPath) || wadPath.IndexOf('"')>=0 ||
+        if(String.IsNullOrWhiteSpace(wadPath)||wadPath.IndexOf('"')>=0||
             !String.Equals(Path.GetExtension(wadPath),".wad",StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Укажите файл .wad.");
-        return "-iwad \""+Path.GetFullPath(wadPath)+"\"";
+        return "-iwad \""+Path.GetFullPath(wadPath)+"\" -window -width 640 -height 480";
     }
-
-    void StartGame()
+    void Prepare(bool launch)
     {
-        if(game!=null) return;
+        if(preparing||game!=null)return;
+        if(launch&&File.Exists(data.DoomExecutable)&&File.Exists(data.DoomWad))
+        {StartGame(data.DoomExecutable,data.DoomWad);return;}
+        preparing=true;status.Text="Подготавливаем встроенную игру…";RefreshUi();
+        BackgroundWorker worker=new BackgroundWorker();
+        worker.DoWork+=delegate(object sender,DoWorkEventArgs e){e.Result=DoomBundle.Ensure();};
+        worker.RunWorkerCompleted+=delegate(object sender,RunWorkerCompletedEventArgs e)
+        {
+            worker.Dispose();if(IsDisposed||Disposing)return;
+            preparing=false;RefreshUi();
+            if(e.Error!=null)
+            {status.Text="Не удалось подготовить игру";MessageBox.Show(FindForm(),e.Error.Message,"DOOM");return;}
+            string[] paths=(string[])e.Result;
+            if(launch)StartGame(File.Exists(data.DoomExecutable)?data.DoomExecutable:paths[0],File.Exists(data.DoomWad)?data.DoomWad:paths[1]);
+            else
+            {
+                status.Text="Комплект готов";
+                try{Process.Start("explorer.exe","\""+paths[2]+"\"");}catch(Exception ex){MessageBox.Show(ex.Message);}
+            }
+        };
+        worker.RunWorkerAsync();
+    }
+    void StartGame(string executable,string wadFile)
+    {
+        if(game!=null)return;
         try
         {
-            string exe=Path.GetFullPath(data.DoomExecutable);
-            string file=Path.GetFullPath(data.DoomWad);
+            string exe=Path.GetFullPath(executable),file=Path.GetFullPath(wadFile);
             if(!File.Exists(exe)||!File.Exists(file)||
                 !String.Equals(Path.GetExtension(exe),".exe",StringComparison.OrdinalIgnoreCase))
-                throw new IOException("Выберите существующие EXE и WAD.");
+                throw new IOException("Не найдены EXE и WAD.");
             ProcessStartInfo info=new ProcessStartInfo(exe,BuildArguments(file));
-            info.WorkingDirectory=Path.GetDirectoryName(exe);
-            info.UseShellExecute=false;
+            info.WorkingDirectory=Path.GetDirectoryName(exe);info.UseShellExecute=false;
             game=Process.Start(info);
-            if(game==null) throw new IOException("Движок не запущен.");
-            status.Text="Игра запущена в отдельном окне";
-            RefreshPaths(); poll.Start();
+            if(game==null)throw new IOException("Движок не запущен.");
+            configuring=false;polls=0;attached=false;gameWindow=IntPtr.Zero;
+            status.Text="Подключаем игровое окно…";RefreshUi();poll.Start();
         }
-        catch(Exception ex)
-        {
-            status.Text="Не удалось запустить игру";
-            MessageBox.Show(FindForm(),ex.Message,"DOOM");
-        }
+        catch(Exception ex){status.Text="Ошибка запуска";MessageBox.Show(FindForm(),ex.Message,"DOOM");}
     }
-
     void ObserveGame()
     {
-        if(game==null) { poll.Stop(); return; }
+        if(game==null){poll.Stop();return;}
         bool done;
-        try { done=game.HasExited; } catch { done=true; }
-        if(!done) return;
-        poll.Stop(); game.Dispose(); game=null;
-        status.Text="Игра завершена"; RefreshPaths();
+        try{done=game.HasExited;}catch{done=true;}
+        if(done)
+        {
+            poll.Stop();game.Dispose();game=null;gameWindow=IntPtr.Zero;attached=false;
+            status.Text="Игра завершена";RefreshUi();return;
+        }
+        if(attached)
+        {
+            if(IsWindow(gameWindow)&&GetParent(gameWindow)==host.Handle)return;
+            attached=false;gameWindow=IntPtr.Zero;
+        }
+        if(++polls>120)
+        {
+            FailEmbedding();
+            return;
+        }
+        try
+        {
+            game.Refresh();IntPtr window=game.MainWindowHandle;
+            if(window==IntPtr.Zero||!IsWindow(window))return;
+            gameWindow=window;
+            originalStyle=GetWindowLong(window,GWL_STYLE);originalExStyle=GetWindowLong(window,GWL_EXSTYLE);
+            int style=(originalStyle&~(WS_POPUP|WS_CAPTION|WS_THICKFRAME|WS_SYSMENU|WS_MINIMIZEBOX|WS_MAXIMIZEBOX))|WS_CHILD|WS_VISIBLE;
+            SetWindowLong(window,GWL_STYLE,style);
+            SetWindowLong(window,GWL_EXSTYLE,originalExStyle&~WS_EX_APPWINDOW);
+            SetParent(window,host.Handle);
+            if(GetParent(window)!=host.Handle)
+            {
+                SetWindowLong(window,GWL_STYLE,originalStyle);SetWindowLong(window,GWL_EXSTYLE,originalExStyle);
+                FailEmbedding();return;
+            }
+            attached=true;status.Text="Игра в листке";FitGame();
+        }
+        catch{status.Text="Ожидаем игровое окно…";}
+    }
+    void FailEmbedding()
+    {
+        BeforeSheetClose();poll.Stop();RefreshUi();
+        status.Text="Не удалось встроить игру";
+        MessageBox.Show(FindForm(),"Не удалось открыть игру внутри листка. Игра остановлена, чтобы не открывать отдельное окно.","DOOM");
+    }
+    void FitGame()
+    {
+        if(!attached||gameWindow==IntPtr.Zero||!IsWindow(gameWindow))return;
+        SetWindowPos(gameWindow,IntPtr.Zero,0,0,Math.Max(1,host.ClientSize.Width),Math.Max(1,host.ClientSize.Height),
+            SWP_FRAMECHANGED|SWP_NOACTIVATE|SWP_SHOWWINDOW);
+    }
+    void RequestGameClose()
+    {
+        if(game==null)return;
+        IntPtr window=gameWindow;
+        if(window==IntPtr.Zero){try{game.Refresh();window=game.MainWindowHandle;}catch{}}
+        if(window!=IntPtr.Zero&&IsWindow(window))
+        {PostMessage(window,0x0010,IntPtr.Zero,IntPtr.Zero);status.Text="Завершение игры…";}
+        else status.Text="Дождитесь открытия окна";
+    }
+    public void BeforeSheetClose()
+    {
+        if(game==null)return;
+        try
+        {
+            RequestGameClose();
+            if(!game.WaitForExit(700))game.Kill();
+        }
+        catch {}
+        finally{game.Dispose();game=null;attached=false;gameWindow=IntPtr.Zero;}
     }
 }
 
@@ -1971,6 +2174,7 @@ static class Program
         samplePicker.AddPickerSample(Color.FromArgb(26,43,252));
         source.Add(samplePicker);
         source.Add(new SheetData { IsDoom = true, DoomExecutable = @"C:\Games\engine.exe", DoomWad = @"C:\Games\mygame.wad" });
+        if (!DoomBundle.VerifyResources()) return 13;
         if (!DoomPane.BuildArguments(@"C:\Games\my game.wad").StartsWith("-iwad \"")) return 12;
         if (samplePicker.PickerHistory.Count != 20 || PickerPane.CmykCode(Color.Black) != "0, 0, 0, 100" || PickerPane.RgbCode(Color.Red) != "255, 0, 0") return 9;
         XmlSerializer serializer = new XmlSerializer(typeof(List<SheetData>));

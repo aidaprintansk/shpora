@@ -1,0 +1,19 @@
+Third-party software included as separate, unmodified upstream components
+
+Chocolate Doom 3.1.1 (Windows x64)
+Copyright notices and license: see original files in engine/.
+GNU General Public License, version 2 (see upstream license).
+Upstream: https://github.com/chocolate-doom/chocolate-doom
+Binary: https://github.com/chocolate-doom/chocolate-doom/releases/tag/chocolate-doom-3.1.1
+Engine source archive: chocolate-doom-source.zip
+Upstream Windows build scripts and library packaging information are in that source archive.
+Third-party Windows libraries are included unchanged in the upstream Windows archive; consult their original notices and upstream MSYS2 packages: https://packages.msys2.org/
+
+Freedoom 0.13.0
+Copyright and BSD-3-Clause license: see original files in data/.
+Upstream: https://github.com/freedoom/freedoom
+Release and source: https://github.com/freedoom/freedoom/releases/tag/v0.13.0
+Included data: Freedoom Phase 1 and Phase 2, Phase 2 launched by default.
+
+No commercial DOOM IWAD or assets are included.
+Shpora launches the separate executable as a process; upstream engine and data are not modified.
