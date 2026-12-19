@@ -118,9 +118,10 @@ public class SheetManager : ApplicationContext
             MessageBox.Show("Не удалось прочитать заметки. Исходные файлы сохранены; автосохранение отключено до восстановления данных.", "Шпора");
         }
     }
-    public void Save()
+    public bool IsUpdating { get; set; }
+    public bool Save()
     {
-        if (readFailed) return;
+        if (readFailed) return false;
         try
         {
             Directory.CreateDirectory(folder);
@@ -130,12 +131,21 @@ public class SheetManager : ApplicationContext
             if (File.Exists(file)) File.Replace(temp, file, file + ".bak");
             else File.Move(temp, file);
             saveWarning = false;
+            return true;
         }
         catch (Exception ex)
         {
             if (!saveWarning) MessageBox.Show("Ошибка сохранения: " + ex.Message);
             saveWarning = true;
+            return false;
         }
+    }
+    public void BackupForUpdate()
+    {
+        if (!Save()) throw new IOException("Не удалось сохранить заметки. Обновление отменено.");
+        string backups = Path.Combine(folder, "backups");
+        Directory.CreateDirectory(backups);
+        File.Copy(Path.Combine(folder, "sheets.xml"), Path.Combine(backups, "sheets-before-update-" + DateTime.UtcNow.Ticks + ".xml"));
     }
     public bool StartupEnabled()
     {
@@ -283,7 +293,7 @@ public class Sheet : Form
         FormClosing += delegate(object sender, FormClosingEventArgs e)
         {
             RememberBounds(); data.Text = editor.Text;
-            if (e.CloseReason == CloseReason.UserClosing)
+            if (e.CloseReason == CloseReason.UserClosing && !manager.IsUpdating)
             { data.Closed = true; data.ClosedAt = DateTime.Now.Ticks; }
             manager.Save();
         };
@@ -376,7 +386,7 @@ public class Sheet : Form
         menu.Items.Add(startup);
         menu.Items.Add("Проверить обновления...", null, delegate
         {
-            using (UpdateDialog update = new UpdateDialog()) update.ShowDialog(this);
+            using (UpdateDialog update = new UpdateDialog(manager)) update.ShowDialog(this);
         });
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Закрыть листок", null, delegate { Close(); });
@@ -458,6 +468,8 @@ public class UpdateDialog : Form
     const string ReleaseBase = "https://github.com/aidaprintansk/shpora/releases/download/";
     readonly Label message = new Label();
     readonly ProgressBar progress = new ProgressBar();
+    readonly SheetManager manager;
+    readonly Button apply = new Button();
     readonly Button setup = new Button();
     readonly Button portable = new Button();
     readonly Button close = new Button();
@@ -466,8 +478,9 @@ public class UpdateDialog : Form
     bool downloading;
     bool hasUpdate;
 
-    public UpdateDialog()
+    public UpdateDialog(SheetManager owner)
     {
+        manager = owner;
         Version installed = typeof(UpdateDialog).Assembly.GetName().Version;
         current = new Version(installed.Major, installed.Minor, Math.Max(0, installed.Build));
         Text = "Обновление Шпоры";
@@ -478,23 +491,28 @@ public class UpdateDialog : Form
         StartPosition = FormStartPosition.CenterParent;
         TopMost = true;
         Font = new Font("Segoe UI", 10);
-        ClientSize = new Size(420, 190);
+        ClientSize = new Size(420, 231);
         message.Bounds = new Rectangle(16, 16, 388, 78);
         message.Text = "Установленная версия: " + current + "\r\nПроверяем обновления…";
         progress.Bounds = new Rectangle(16, 101, 388, 8);
         progress.Style = ProgressBarStyle.Marquee;
+        apply.Text = "Обновить";
+        apply.Bounds = new Rectangle(16, 120, 388, 36);
+        apply.Font = new Font("Segoe UI", 11, FontStyle.Bold);
+        apply.Enabled = false;
+        apply.Click += delegate { AutomaticUpdate(); };
         setup.Text = "Скачать установщик";
-        setup.Bounds = new Rectangle(16, 127, 185, 33);
+        setup.Bounds = new Rectangle(16, 163, 185, 30);
         portable.Text = "Скачать portable";
-        portable.Bounds = new Rectangle(210, 127, 194, 33);
+        portable.Bounds = new Rectangle(210, 163, 194, 30);
         close.Text = "Закрыть";
-        close.Bounds = new Rectangle(320, 164, 84, 23);
+        close.Bounds = new Rectangle(320, 201, 84, 23);
         setup.Enabled = false;
         portable.Enabled = false;
         setup.Click += delegate { Download(false); };
         portable.Click += delegate { Download(true); };
         close.Click += delegate { if (!downloading) Close(); };
-        Controls.Add(message); Controls.Add(progress); Controls.Add(setup); Controls.Add(portable); Controls.Add(close);
+        Controls.Add(message); Controls.Add(progress); Controls.Add(apply); Controls.Add(setup); Controls.Add(portable); Controls.Add(close);
         FormClosing += delegate(object sender, FormClosingEventArgs e)
         { if (downloading && e.CloseReason == CloseReason.UserClosing) e.Cancel = true; };
         Shown += delegate { Check(); };
@@ -564,9 +582,69 @@ public class UpdateDialog : Form
             Version latest = ParseTag(tag);
             hasUpdate = latest > current;
             message.Text = "Установленная версия: " + current + "\r\nПоследняя версия: " + latest + "\r\n" +
-                (hasUpdate ? "Доступно обновление. Выберите файл для скачивания." : "У вас актуальная версия.");
+                (hasUpdate ? "Доступно обновление. Нажмите «Обновить»." : "У вас актуальная версия.");
+            apply.Enabled = hasUpdate;
             setup.Enabled = hasUpdate;
             portable.Enabled = hasUpdate;
+        };
+        worker.RunWorkerAsync();
+    }
+
+
+    void AutomaticUpdate()
+    {
+        if (!hasUpdate || downloading || tag == null) return;
+        string target = Application.ExecutablePath;
+        bool installed = UpdateAgent.IsInstalled(target);
+        string asset = installed ? "Shpora-Setup.exe" : "Shpora-Portable.exe";
+        string releaseTag = tag;
+        downloading = true;
+        apply.Enabled = setup.Enabled = portable.Enabled = close.Enabled = false;
+        progress.Visible = true;
+        message.Text = "Скачиваем обновление и проверяем SHA-256…";
+        BackgroundWorker worker = new BackgroundWorker();
+        worker.DoWork += delegate(object sender, DoWorkEventArgs e)
+        {
+            string staging = Path.Combine(Path.GetTempPath(), "Shpora-update-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(staging);
+            string payload = Path.Combine(staging, asset);
+            string expected;
+            using (ReleaseClient client = new ReleaseClient())
+            {
+                client.Headers[HttpRequestHeader.Accept] = "*/*";
+                string url = ReleaseBase + releaseTag + "/";
+                expected = ParseChecksum(client.DownloadString(url + "SHA256SUMS.txt"), asset);
+                client.DownloadFile(url + asset, payload);
+            }
+            UpdateAgent.VerifyFile(payload, expected);
+            e.Result = new string[] { payload, expected };
+        };
+        worker.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs e)
+        {
+            worker.Dispose();
+            if (IsDisposed || Disposing) return;
+            downloading = false;
+            progress.Visible = false;
+            if (e.Error != null)
+            {
+                message.Text = "Не удалось скачать обновление:\r\n" + e.Error.Message;
+                close.Enabled = apply.Enabled = setup.Enabled = portable.Enabled = true;
+                return;
+            }
+            try
+            {
+                string[] result = (string[])e.Result;
+                manager.BackupForUpdate();
+                UpdateAgent.Launch(target, installed, result[0], result[1]);
+                manager.IsUpdating = true;
+                message.Text = "Заметки сохранены. Устанавливаем обновление…";
+                Application.Exit();
+            }
+            catch (Exception ex)
+            {
+                message.Text = "Обновление не запущено:\r\n" + ex.Message;
+                close.Enabled = apply.Enabled = setup.Enabled = portable.Enabled = true;
+            }
         };
         worker.RunWorkerAsync();
     }
@@ -588,7 +666,7 @@ public class UpdateDialog : Form
             destination = dialog.FileName;
         }
         downloading = true;
-        setup.Enabled = portable.Enabled = close.Enabled = false;
+        apply.Enabled = setup.Enabled = portable.Enabled = close.Enabled = false;
         progress.Visible = true;
         message.Text = "Скачиваем " + asset + " и проверяем SHA-256…";
         string releaseTag = tag;
@@ -626,7 +704,7 @@ public class UpdateDialog : Form
             if (IsDisposed || Disposing) return;
             downloading = false;
             progress.Visible = false;
-            close.Enabled = setup.Enabled = portable.Enabled = true;
+            close.Enabled = apply.Enabled = setup.Enabled = portable.Enabled = true;
             if (e.Error != null)
                 message.Text = "Не удалось скачать обновление:\r\n" + e.Error.Message;
             else
@@ -640,6 +718,120 @@ public class UpdateDialog : Form
             }
         };
         worker.RunWorkerAsync();
+    }
+}
+
+
+static class UpdateAgent
+{
+    const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{BAFC4E30-BA6A-48C0-84EE-151CD8855FC7}_is1";
+
+    public static bool IsInstalled(string target)
+    {
+        string normal = Path.GetFullPath(target);
+        string standard = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\Shpora\Shpora.exe");
+        if (String.Equals(normal, standard, StringComparison.OrdinalIgnoreCase)) return true;
+        try
+        {
+            using (RegistryKey k = Registry.CurrentUser.OpenSubKey(UninstallKey))
+            {
+                string location = k == null ? null : k.GetValue("InstallLocation") as string;
+                return !String.IsNullOrEmpty(location) &&
+                    String.Equals(normal, Path.GetFullPath(Path.Combine(location, "Shpora.exe")), StringComparison.OrdinalIgnoreCase);
+            }
+        }
+        catch { return false; }
+    }
+
+    public static void VerifyFile(string path, string expected)
+    {
+        if (expected == null || !Regex.IsMatch(expected, @"\A[a-fA-F0-9]{64}\z"))
+            throw new InvalidDataException("Некорректная контрольная сумма.");
+        string actual;
+        using (SHA256 sha = SHA256.Create())
+        using (FileStream f = File.OpenRead(path))
+            actual = BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "");
+        if (!String.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Контрольная сумма не совпадает. Установка отменена.");
+    }
+
+    static string Quote(string value)
+    {
+        if (value.IndexOf('"') >= 0) throw new ArgumentException("Некорректный путь.");
+        return "\"" + value + "\"";
+    }
+
+    public static void Launch(string target, bool installed, string payload, string expected)
+    {
+        VerifyFile(payload, expected);
+        string helper = Path.Combine(Path.GetDirectoryName(payload), "Shpora-Updater.exe");
+        File.Copy(target, helper, false);
+        string arguments = "--apply-update " + Process.GetCurrentProcess().Id + " " +
+            (installed ? "setup" : "portable") + " " + Quote(target) + " " + Quote(payload) + " " + expected;
+        using (Process p = Process.Start(new ProcessStartInfo(helper, arguments) { UseShellExecute = false }))
+        {
+            if (p == null) throw new IOException("Не удалось запустить обновление.");
+        }
+    }
+
+    public static int Run(string[] args)
+    {
+        string target = args[3], payload = args[4], expected = args[5];
+        bool canRestart = false;
+        try
+        {
+            bool installed = args[2] == "setup";
+            if (!installed && args[2] != "portable") throw new ArgumentException("Неизвестный тип обновления.");
+            int parentId = Int32.Parse(args[1]);
+            try
+            {
+                using (Process parent = Process.GetProcessById(parentId))
+                    if (!parent.WaitForExit(90000)) throw new IOException("Старая Шпора не завершилась. Закройте её и попробуйте ещё раз.");
+            }
+            catch (ArgumentException) { }
+            canRestart = true;
+            VerifyFile(payload, expected);
+            if (installed)
+            {
+                string installDir = Path.GetDirectoryName(target);
+                string flags = "/SILENT /NORESTART /SP- /DIR=" + Quote(installDir);
+                using (Process installer = Process.Start(new ProcessStartInfo(payload, flags) { UseShellExecute = true }))
+                {
+                    if (installer == null) throw new IOException("Установщик не запущен.");
+                    installer.WaitForExit();
+                    if (installer.ExitCode != 0) throw new IOException("Установщик завершился с кодом " + installer.ExitCode + ".");
+                }
+            }
+            else
+            {
+                string staged = target + ".update-" + Guid.NewGuid().ToString("N");
+                string previous = target + ".previous-" + DateTime.UtcNow.Ticks;
+                try
+                {
+                    File.Copy(payload, staged, false);
+                    VerifyFile(staged, expected);
+                    File.Replace(staged, target, previous);
+                }
+                finally
+                {
+                    if (File.Exists(staged)) File.Delete(staged);
+                }
+            }
+            if (!File.Exists(target)) throw new IOException("Новая программа не найдена.");
+            Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("Не удалось обновить Шпору. Резервная копия заметок сохранена.\r\n" + ex.Message,
+                "Обновление Шпоры", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (canRestart && File.Exists(target))
+            {
+                try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); }
+                catch { }
+            }
+            return 1;
+        }
     }
 }
 
@@ -665,6 +857,7 @@ static class Program
     static int Main(string[] args)
     {
         if (args.Length == 1 && args[0] == "--self-test") return SelfTest();
+        if (args.Length == 6 && args[0] == "--apply-update") return UpdateAgent.Run(args);
         bool first;
         using (Mutex mutex = new Mutex(true, @"Local\ShporaNotes", out first))
         {
