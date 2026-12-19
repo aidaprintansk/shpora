@@ -5,8 +5,21 @@ using System.Diagnostics;
 using System.Windows.Forms;
 using System.Collections.Generic;
 using System.Xml.Serialization;
+using System.Xml;
 using Microsoft.Win32;
 using System.Threading;
+
+public static class SheetStorage
+{
+    public static void Write(Stream stream, List<SheetData> data)
+    {
+        XmlWriterSettings settings = new XmlWriterSettings();
+        settings.NewLineHandling = NewLineHandling.Entitize;
+        settings.Indent = true;
+        using (XmlWriter writer = XmlWriter.Create(stream, settings))
+            new XmlSerializer(typeof(List<SheetData>)).Serialize(writer, data);
+    }
+}
 
 public class SheetData
 {
@@ -105,7 +118,7 @@ public class SheetManager : ApplicationContext
             Directory.CreateDirectory(folder);
             string file = Path.Combine(folder, "sheets.xml"), temp = file + ".tmp";
             using (FileStream f = File.Create(temp))
-                new XmlSerializer(typeof(List<SheetData>)).Serialize(f, Data);
+                SheetStorage.Write(f, Data);
             if (File.Exists(file)) File.Replace(temp, file, file + ".bak");
             else File.Move(temp, file);
             saveWarning = false;
@@ -323,7 +336,7 @@ static class Program
         XmlSerializer serializer = new XmlSerializer(typeof(List<SheetData>));
         using (MemoryStream stream = new MemoryStream())
         {
-            serializer.Serialize(stream, source);
+            SheetStorage.Write(stream, source);
             stream.Position = 0;
             List<SheetData> result = (List<SheetData>)serializer.Deserialize(stream);
             return result.Count == 1 && result[0].Text == source[0].Text && result[0].X == -250 && result[0].FontSize == 15 && result[0].Closed ? 0 : 1;
