@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Diagnostics;
 using System.Windows.Forms;
 using System.Collections.Generic;
@@ -35,6 +36,7 @@ public class SheetData
     public int Paper = Color.FromArgb(35, 37, 40).ToArgb();
     public int Ink = Color.FromArgb(230, 230, 230).ToArgb();
     public int X = 100, Y = 100, W = 260, H = 180;
+    public bool RoundedCorners = false;
     public bool Closed = false;
     public long ClosedAt = 0;
 }
@@ -69,6 +71,7 @@ public class SheetManager : ApplicationContext
             d.X = parent.X + 28; d.Y = parent.Y + 28;
             d.W = parent.W; d.H = parent.H;
             d.Paper = parent.Paper; d.Ink = parent.Ink;
+            d.RoundedCorners = parent.RoundedCorners;
             d.FontName = parent.FontName; d.FontSize = parent.FontSize; d.FontStyle = parent.FontStyle;
         }
         Data.Add(d); Open(d); Save();
@@ -246,6 +249,7 @@ public class Sheet : Form
         editor.Bounds = new Rectangle(9, 24, Math.Max(10, ClientSize.Width - 18), Math.Max(10, ClientSize.Height - 33));
         button.Bounds = new Rectangle(ClientSize.Width - 31, 3, 25, 21);
         minimize.Bounds = new Rectangle(ClientSize.Width - 57, 3, 25, 21);
+        ApplyCorners();
         Invalidate();
     }
     void RememberBounds()
@@ -290,6 +294,16 @@ public class Sheet : Form
         });
         menu.Items.Add("Цвет шрифта...", null, delegate { PickColor(false); });
         menu.Items.Add("Цвет листка...", null, delegate { PickColor(true); });
+        ToolStripMenuItem corners = new ToolStripMenuItem("Скруглённые углы");
+        corners.Checked = data.RoundedCorners;
+        corners.Click += delegate
+        {
+            data.RoundedCorners = !data.RoundedCorners;
+            ApplyCorners();
+            Invalidate();
+            manager.Save();
+        };
+        menu.Items.Add(corners);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Копировать весь текст", null, delegate { CopyText(false); });
         menu.Items.Add("Добавить листок", null, delegate { manager.NewSheet(data); });
@@ -328,11 +342,47 @@ public class Sheet : Form
             }
         }
     }
+    static GraphicsPath RoundedPath(Rectangle bounds, int radius)
+    {
+        GraphicsPath path = new GraphicsPath();
+        int diameter = Math.Min(radius * 2, Math.Min(bounds.Width, bounds.Height));
+        if (diameter < 2)
+        {
+            path.AddRectangle(bounds);
+            return path;
+        }
+        path.AddArc(bounds.Left, bounds.Top, diameter, diameter, 180, 90);
+        path.AddArc(bounds.Right - diameter, bounds.Top, diameter, diameter, 270, 90);
+        path.AddArc(bounds.Right - diameter, bounds.Bottom - diameter, diameter, diameter, 0, 90);
+        path.AddArc(bounds.Left, bounds.Bottom - diameter, diameter, diameter, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+    void ApplyCorners()
+    {
+        if (WindowState != FormWindowState.Normal) return;
+        if (!data.RoundedCorners)
+        {
+            if (Region != null) Region = null;
+            return;
+        }
+        using (GraphicsPath path = RoundedPath(ClientRectangle, 12))
+            Region = new Region(path);
+    }
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
+        if (ClientSize.Width < 2 || ClientSize.Height < 2) return;
         using (Pen p = new Pen(Color.FromArgb(75, editor.ForeColor)))
-            e.Graphics.DrawRectangle(p, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+        {
+            if (data.RoundedCorners)
+            {
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using (GraphicsPath path = RoundedPath(new Rectangle(0, 0, ClientSize.Width - 1, ClientSize.Height - 1), 12))
+                    e.Graphics.DrawPath(p, path);
+            }
+            else e.Graphics.DrawRectangle(p, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+        }
     }
     protected override void WndProc(ref Message m)
     {
@@ -549,14 +599,14 @@ static class Program
         string testHash = new string('a', 64);
         if (UpdateDialog.ParseChecksum(testHash + "  Shpora-Setup.exe\r\n", "Shpora-Setup.exe") != testHash) return 4;
         List<SheetData> source = new List<SheetData>();
-        source.Add(new SheetData { Text = "Строка 1\r\nСтрока 2", X = -250, FontSize = 15, Closed = true });
+        source.Add(new SheetData { Text = "Строка 1\r\nСтрока 2", X = -250, FontSize = 15, RoundedCorners = true, Closed = true });
         XmlSerializer serializer = new XmlSerializer(typeof(List<SheetData>));
         using (MemoryStream stream = new MemoryStream())
         {
             SheetStorage.Write(stream, source);
             stream.Position = 0;
             List<SheetData> result = (List<SheetData>)serializer.Deserialize(stream);
-            return result.Count == 1 && result[0].Text == source[0].Text && result[0].X == -250 && result[0].FontSize == 15 && result[0].Closed ? 0 : 1;
+            return result.Count == 1 && result[0].Text == source[0].Text && result[0].X == -250 && result[0].FontSize == 15 && result[0].RoundedCorners && result[0].Closed ? 0 : 1;
         }
     }
     [STAThread]
