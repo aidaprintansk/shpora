@@ -161,13 +161,78 @@ public class SheetManager : ApplicationContext
     }
 }
 
+// Paint our own small glyphs rather than relying on font metrics or themes.
+sealed class NoteButton : Button
+{
+    readonly bool isMinimize;
+    bool hovered;
+
+    public NoteButton(bool minimize)
+    {
+        isMinimize = minimize;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                 ControlStyles.OptimizedDoubleBuffer, true);
+        FlatStyle = FlatStyle.Flat;
+        FlatAppearance.BorderSize = 0;
+        UseVisualStyleBackColor = false;
+        TabStop = false;
+        Cursor = Cursors.Hand;
+        Text = "";
+        AccessibleName = minimize ? "Свернуть листок" : "Параметры";
+    }
+
+    protected override void OnMouseEnter(EventArgs e)
+    {
+        base.OnMouseEnter(e);
+        hovered = true;
+        Invalidate();
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        hovered = false;
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.Clear(BackColor);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        if (hovered)
+        {
+            using (SolidBrush hover = new SolidBrush(Color.FromArgb(22, ForeColor)))
+                g.FillRectangle(hover, ClientRectangle);
+        }
+        float x = ClientSize.Width / 2f, y = ClientSize.Height / 2f;
+        if (isMinimize)
+        {
+            using (Pen pen = new Pen(ForeColor, 1.8f))
+            {
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                g.DrawLine(pen, x - 5f, y, x + 5f, y);
+            }
+        }
+        else
+        {
+            using (SolidBrush ink = new SolidBrush(ForeColor))
+            {
+                for (int i = -1; i <= 1; i++)
+                    g.FillEllipse(ink, x + i * 4.5f - 1.4f, y - 1.4f, 2.8f, 2.8f);
+            }
+        }
+    }
+}
+
 public class Sheet : Form
 {
     readonly SheetManager manager;
     readonly SheetData data;
     readonly RichTextBox editor = new RichTextBox();
-    readonly Button button = new Button();
-    readonly Button minimize = new Button();
+    readonly NoteButton button = new NoteButton(false);
+    readonly NoteButton minimize = new NoteButton(true);
     readonly ToolTip hint = new ToolTip();
     ContextMenuStrip menu;
     public Sheet(SheetManager m, SheetData d)
@@ -197,18 +262,7 @@ public class Sheet : Form
         editor.ScrollBars = RichTextBoxScrollBars.Vertical;
         editor.DetectUrls = false; editor.AcceptsTab = true;
         editor.Text = d.Text ?? "";
-        button.Text = "\u22EF";
-        button.FlatStyle = FlatStyle.Flat;
-        button.FlatAppearance.BorderSize = 0;
-        button.Font = new Font("Segoe UI", 13);
-        button.TabStop = false;
         button.Click += ShowMenu;
-        minimize.Text = "\u2212";
-        minimize.FlatStyle = FlatStyle.Flat;
-        minimize.FlatAppearance.BorderSize = 0;
-        minimize.Font = new Font("Segoe UI", 13);
-        minimize.TabStop = false;
-        minimize.AccessibleName = "Свернуть листок";
         minimize.Click += delegate
         {
             RememberBounds();
@@ -267,6 +321,7 @@ public class Sheet : Form
         catch { editor.Font = new Font("Segoe UI", 12); }
         button.BackColor = BackColor; button.ForeColor = editor.ForeColor;
         minimize.BackColor = BackColor; minimize.ForeColor = editor.ForeColor;
+        button.Invalidate(); minimize.Invalidate();
         Invalidate();
     }
     void CopyText(bool selection)
