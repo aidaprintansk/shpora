@@ -64,6 +64,9 @@ public class SheetManager : ApplicationContext
     readonly string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Shpora");
     bool saveWarning, readFailed;
     bool threadExiting;
+    readonly System.Windows.Forms.Timer startupUpdateTimer = new System.Windows.Forms.Timer();
+    bool startupUpdateStarted, manualUpdateChecked, updateDialogOpen;
+    UpdateDialog.ReleaseInfo pendingRelease;
     readonly NotifyIcon tray = new NotifyIcon();
     readonly ContextMenuStrip trayMenu = new ContextMenuStrip();
     readonly ToolStripMenuItem trayToggle = new ToolStripMenuItem("Свернуть все листки в трей");
@@ -85,7 +88,75 @@ public class SheetManager : ApplicationContext
                 if (last == null || d.ClosedAt > last.ClosedAt) last = d;
             if (last != null) Open(last); else NewSheet(null);
         }
+        startupUpdateTimer.Interval = 1200;
+        startupUpdateTimer.Tick += delegate { StartupUpdateTick(); };
+        startupUpdateTimer.Start();
     }
+
+    void StartupUpdateTick()
+    {
+        if (threadExiting || IsExiting || IsUpdating || manualUpdateChecked)
+        { startupUpdateTimer.Stop(); pendingRelease = null; return; }
+        if (!startupUpdateStarted)
+        {
+            startupUpdateStarted = true;
+            startupUpdateTimer.Stop();
+            BackgroundWorker worker = new BackgroundWorker();
+            worker.DoWork += delegate(object sender, DoWorkEventArgs e)
+            { e.Result = UpdateDialog.ReadLatest(); };
+            worker.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs e)
+            {
+                worker.Dispose();
+                if (threadExiting || IsExiting || IsUpdating || manualUpdateChecked || e.Error != null) return;
+                UpdateDialog.ReleaseInfo release = e.Result as UpdateDialog.ReleaseInfo;
+                if (release == null || release.Version <= UpdateDialog.CurrentVersion) return;
+                pendingRelease = release;
+                startupUpdateTimer.Start();
+            };
+            worker.RunWorkerAsync();
+            return;
+        }
+        if (pendingRelease == null || updateDialogOpen) { startupUpdateTimer.Stop(); return; }
+        // Do not interrupt an active picker, font dialog or another modal operation.
+        foreach (Form f in Application.OpenForms)
+            if (f.Visible && !(f is Sheet)) return;
+        Sheet owner = null;
+        foreach (Sheet f in windows.Values)
+            if (!f.IsDisposed && f.Visible && f.WindowState != FormWindowState.Minimized)
+            { owner = f; break; }
+        UpdateDialog.ReleaseInfo releaseInfo = pendingRelease;
+        pendingRelease = null;
+        startupUpdateTimer.Stop();
+        DisplayUpdateDialog(owner, releaseInfo);
+    }
+
+    public void ShowUpdates(Sheet owner)
+    {
+        manualUpdateChecked = true;
+        pendingRelease = null;
+        startupUpdateTimer.Stop();
+        DisplayUpdateDialog(owner, null);
+    }
+
+    void DisplayUpdateDialog(Sheet owner, UpdateDialog.ReleaseInfo known)
+    {
+        if (updateDialogOpen || threadExiting || IsExiting || IsUpdating) return;
+        updateDialogOpen = true;
+        try
+        {
+            using (UpdateDialog dialog = new UpdateDialog(this, known))
+            {
+                if (owner == null || owner.IsDisposed || !owner.Visible)
+                {
+                    dialog.StartPosition = FormStartPosition.CenterScreen;
+                    dialog.ShowDialog();
+                }
+                else dialog.ShowDialog(owner);
+            }
+        }
+        finally { updateDialogOpen = false; }
+    }
+
     void SetupTray()
     {
         trayIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -156,6 +227,7 @@ public class SheetManager : ApplicationContext
     {
         if (threadExiting) return;
         threadExiting = true;
+        startupUpdateTimer.Stop(); startupUpdateTimer.Dispose();
         timer.Stop();
         tray.Visible = false;
         tray.Dispose();
@@ -539,7 +611,7 @@ public class Sheet : Form
         menu.Items.Add(startup);
         menu.Items.Add("Проверить обновления...", null, delegate
         {
-            using (UpdateDialog update = new UpdateDialog(manager)) update.ShowDialog(this);
+            manager.ShowUpdates(this);
         });
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Закрыть листок", null, delegate { Close(); });
@@ -1265,6 +1337,7 @@ public class UpdateDialog : Form
     const string Api = "https://api.github.com/repos/aidaprintansk/shpora/releases/latest";
     const string ReleaseBase = "https://github.com/aidaprintansk/shpora/releases/download/";
     readonly Label message = new Label();
+    readonly TextBox notes = new TextBox();
     readonly ProgressBar progress = new ProgressBar();
     readonly SheetManager manager;
     readonly Button apply = new Button();
@@ -1276,11 +1349,24 @@ public class UpdateDialog : Form
     bool downloading;
     bool hasUpdate;
 
-    public UpdateDialog(SheetManager owner)
+    internal sealed class ReleaseInfo
+    {
+        public string Tag, Notes;
+        public Version Version;
+    }
+    internal static Version CurrentVersion
+    {
+        get
+        {
+            Version installed = typeof(UpdateDialog).Assembly.GetName().Version;
+            return new Version(installed.Major, installed.Minor, Math.Max(0, installed.Build));
+        }
+    }
+    public UpdateDialog(SheetManager owner) : this(owner, null) {}
+    internal UpdateDialog(SheetManager owner, ReleaseInfo known)
     {
         manager = owner;
-        Version installed = typeof(UpdateDialog).Assembly.GetName().Version;
-        current = new Version(installed.Major, installed.Minor, Math.Max(0, installed.Build));
+        current = CurrentVersion;
         Text = "Обновление Шпоры";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -1289,31 +1375,35 @@ public class UpdateDialog : Form
         StartPosition = FormStartPosition.CenterParent;
         TopMost = true;
         Font = new Font("Segoe UI", 10);
-        ClientSize = new Size(420, 231);
-        message.Bounds = new Rectangle(16, 16, 388, 78);
+        ClientSize = new Size(480, 415);
+        message.Bounds = new Rectangle(16, 14, 448, 74);
         message.Text = "Установленная версия: " + current + "\r\nПроверяем обновления…";
-        progress.Bounds = new Rectangle(16, 101, 388, 8);
+        notes.Bounds = new Rectangle(16, 91, 448, 195);
+        notes.Multiline = true; notes.ReadOnly = true; notes.WordWrap = true;
+        notes.ScrollBars = ScrollBars.Vertical; notes.TabStop = false;
+        notes.Text = "Описание изменений появится после проверки.";
+        progress.Bounds = new Rectangle(16, 292, 448, 8);
         progress.Style = ProgressBarStyle.Marquee;
         apply.Text = "Обновить";
-        apply.Bounds = new Rectangle(16, 120, 388, 36);
+        apply.Bounds = new Rectangle(16, 309, 448, 36);
         apply.Font = new Font("Segoe UI", 11, FontStyle.Bold);
         apply.Enabled = false;
         apply.Click += delegate { AutomaticUpdate(); };
         setup.Text = "Скачать установщик";
-        setup.Bounds = new Rectangle(16, 163, 185, 30);
+        setup.Bounds = new Rectangle(16, 352, 217, 30);
         portable.Text = "Скачать portable";
-        portable.Bounds = new Rectangle(210, 163, 194, 30);
+        portable.Bounds = new Rectangle(242, 352, 222, 30);
         close.Text = "Закрыть";
-        close.Bounds = new Rectangle(320, 201, 84, 23);
+        close.Bounds = new Rectangle(380, 388, 84, 23);
         setup.Enabled = false;
         portable.Enabled = false;
         setup.Click += delegate { Download(false); };
         portable.Click += delegate { Download(true); };
         close.Click += delegate { if (!downloading) Close(); };
-        Controls.Add(message); Controls.Add(progress); Controls.Add(apply); Controls.Add(setup); Controls.Add(portable); Controls.Add(close);
+        Controls.Add(message); Controls.Add(notes); Controls.Add(progress); Controls.Add(apply); Controls.Add(setup); Controls.Add(portable); Controls.Add(close);
         FormClosing += delegate(object sender, FormClosingEventArgs e)
         { if (downloading && e.CloseReason == CloseReason.UserClosing) e.Cancel = true; };
-        Shown += delegate { Check(); };
+        Shown += delegate { if (known == null) Check(); else ShowRelease(known); };
     }
 
     sealed class ReleaseClient : WebClient
@@ -1321,6 +1411,7 @@ public class UpdateDialog : Form
         public ReleaseClient()
         {
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+            Encoding = System.Text.Encoding.UTF8;
             Headers[HttpRequestHeader.UserAgent] = "Shpora-Windows";
             Headers[HttpRequestHeader.Accept] = "application/vnd.github+json";
         }
@@ -1352,20 +1443,86 @@ public class UpdateDialog : Form
         throw new InvalidDataException("Контрольная сумма файла не найдена.");
     }
 
+    internal static string ChangesSince(string content, Version current, Version latest)
+    {
+        if (String.IsNullOrEmpty(content)) return "";
+        MatchCollection headings = Regex.Matches(content, @"(?m)^##[ \t]+v?([0-9]+\.[0-9]+\.[0-9]+)[ \t]*\r?$");
+        List<KeyValuePair<Version,string>> sections = new List<KeyValuePair<Version,string>>();
+        bool hasLatest = false;
+        for (int i=0; i<headings.Count; i++)
+        {
+            Version ver;
+            if (!Version.TryParse(headings[i].Groups[1].Value, out ver)) continue;
+            if (ver == latest) hasLatest = true;
+            if (ver <= current || ver > latest) continue;
+            int start = headings[i].Index + headings[i].Length;
+            int end = i+1 < headings.Count ? headings[i+1].Index : content.Length;
+            string changes = content.Substring(start,end-start).Trim();
+            if (changes.Length > 0) sections.Add(new KeyValuePair<Version,string>(ver,changes));
+        }
+        if (!hasLatest) return "";
+        sections.Sort(delegate(KeyValuePair<Version,string> x, KeyValuePair<Version,string> y)
+        { return y.Key.CompareTo(x.Key); });
+        List<string> blocks = new List<string>();
+        foreach (KeyValuePair<Version,string> section in sections)
+            blocks.Add("Версия " + section.Key + "\r\n" + section.Value);
+        return String.Join("\r\n\r\n",blocks.ToArray());
+    }
+
+    internal static string PlainNotes(string body)
+    {
+        if (String.IsNullOrWhiteSpace(body)) return "Описание изменений не опубликовано.";
+        string text = Regex.Replace(body.Trim(), @"(?m)^#{1,6}\s+", "");
+        text = Regex.Replace(text, @"\[([^\]\r\n]+)\]\(https?://[^)\r\n]+\)", "$1");
+        text = text.Replace("**","").Replace("\r\n","\n").Replace("\n","\r\n");
+        return text.Length > 16000 ? text.Substring(0,16000) + "\r\n…" : text;
+    }
+
+    internal static ReleaseInfo ReadLatest()
+    {
+        using (ReleaseClient client = new ReleaseClient())
+        {
+            string json = client.DownloadString(Api);
+            Dictionary<string, object> release = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
+            string tag = Convert.ToString(release["tag_name"]);
+            Version latest = ParseTag(tag);
+            object body;
+            string changelog = release.TryGetValue("body",out body) ? Convert.ToString(body) : "";
+            if (latest > CurrentVersion)
+            {
+                try
+                {
+                    client.Headers[HttpRequestHeader.Accept] = "text/plain";
+                    string raw = client.DownloadString("https://raw.githubusercontent.com/aidaprintansk/shpora/" + tag + "/CHANGELOG.md");
+                    string changes = ChangesSince(raw,CurrentVersion,latest);
+                    if (!String.IsNullOrEmpty(changes)) changelog = changes;
+                }
+                catch (WebException) { }
+            }
+            return new ReleaseInfo { Tag=tag, Version=latest, Notes=PlainNotes(changelog) };
+        }
+    }
+
+    void ShowRelease(ReleaseInfo release)
+    {
+        progress.Visible = false;
+        tag = release.Tag;
+        Version latest = release.Version;
+        hasUpdate = latest > current;
+        message.Text = "Установленная версия: " + current + "\r\nПоследняя версия: " + latest + "\r\n" +
+            (hasUpdate ? "Доступно обновление. Нажмите «Обновить»." : "У вас актуальная версия.");
+        notes.Text = release.Notes;
+        notes.SelectionStart = 0;
+        close.Text = hasUpdate ? "Позже" : "Закрыть";
+        apply.Enabled = hasUpdate;
+        setup.Enabled = hasUpdate;
+        portable.Enabled = hasUpdate;
+    }
+
     void Check()
     {
         BackgroundWorker worker = new BackgroundWorker();
-        worker.DoWork += delegate(object sender, DoWorkEventArgs e)
-        {
-            using (ReleaseClient client = new ReleaseClient())
-            {
-                string json = client.DownloadString(Api);
-                Dictionary<string, object> release = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
-                string latest = Convert.ToString(release["tag_name"]);
-                ParseTag(latest);
-                e.Result = latest;
-            }
-        };
+        worker.DoWork += delegate(object sender, DoWorkEventArgs e) { e.Result = ReadLatest(); };
         worker.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs e)
         {
             worker.Dispose();
@@ -1374,20 +1531,13 @@ public class UpdateDialog : Form
             if (e.Error != null)
             {
                 message.Text = "Установленная версия: " + current + "\r\nНе удалось проверить обновления. Проверьте подключение к интернету и повторите попытку.";
+                notes.Text = "";
                 return;
             }
-            tag = (string)e.Result;
-            Version latest = ParseTag(tag);
-            hasUpdate = latest > current;
-            message.Text = "Установленная версия: " + current + "\r\nПоследняя версия: " + latest + "\r\n" +
-                (hasUpdate ? "Доступно обновление. Нажмите «Обновить»." : "У вас актуальная версия.");
-            apply.Enabled = hasUpdate;
-            setup.Enabled = hasUpdate;
-            portable.Enabled = hasUpdate;
+            ShowRelease((ReleaseInfo)e.Result);
         };
         worker.RunWorkerAsync();
     }
-
 
     void AutomaticUpdate()
     {
@@ -1648,6 +1798,9 @@ static class Program
         try { ExpressionCalculator.Evaluate("(1+2"); return 7; }
         catch (FormatException) { }
         if (UpdateDialog.ParseTag("v1.2.3") != new Version(1, 2, 3)) return 3;
+        string changes = UpdateDialog.ChangesSince("## 1.2.3\n- A\n## 1.2.2\n- B\n## 1.2.1\n- C",new Version(1,2,1),new Version(1,2,3));
+        if (!changes.Contains("- A") || !changes.Contains("- B") || changes.Contains("- C") ||
+            UpdateDialog.ChangesSince("## 1.2.2\n- B",new Version(1,2,1),new Version(1,2,3)) != "") return 11;
         string testHash = new string('a', 64);
         if (UpdateDialog.ParseChecksum(testHash + "  Shpora-Setup.exe\r\n", "Shpora-Setup.exe") != testHash) return 4;
         List<SheetData> source = new List<SheetData>();
