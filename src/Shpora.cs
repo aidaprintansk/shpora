@@ -633,14 +633,53 @@ public class Sheet : Form
 
 
 
+sealed class PickerRoundButton : Button
+{
+    readonly bool outline;
+    public PickerRoundButton(bool outline)
+    {
+        this.outline = outline;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                 ControlStyles.OptimizedDoubleBuffer, true);
+    }
+    public static GraphicsPath Shape(Rectangle r, int radius)
+    {
+        GraphicsPath p = new GraphicsPath();
+        int d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
+        if (d < 2) { p.AddRectangle(r); return p; }
+        p.AddArc(r.Left,r.Top,d,d,180,90);
+        p.AddArc(r.Right-d,r.Top,d,d,270,90);
+        p.AddArc(r.Right-d,r.Bottom-d,d,d,0,90);
+        p.AddArc(r.Left,r.Bottom-d,d,d,90,90);
+        p.CloseFigure(); return p;
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.Clear(Parent != null ? Parent.BackColor : BackColor);
+        if (Width < 3 || Height < 3) return;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Rectangle r = new Rectangle(1,1,Width-2,Height-2);
+        using(GraphicsPath path=Shape(r,Math.Max(4,Math.Min(10,Height/7))))
+        using(SolidBrush fill=new SolidBrush(BackColor))
+        {
+            g.FillPath(fill,path);
+            if(outline) using(Pen pen=new Pen(ForeColor,1.4f)) g.DrawPath(pen,path);
+        }
+        if(!String.IsNullOrEmpty(Text))
+            TextRenderer.DrawText(g,Text,Font,ClientRectangle,ForeColor,
+                TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
+    }
+}
+
 public sealed class PickerPane : Panel
 {
     readonly SheetData data;
     readonly Action pick;
     readonly Func<bool> save;
-    readonly Button swatch = new Button();
+    readonly Button swatch = new PickerRoundButton(false);
     readonly Button hex = new Button(), rgb = new Button(), cmyk = new Button();
-    readonly Button clear = new Button();
+    readonly Button clear = new PickerRoundButton(true);
     readonly List<Button> samples = new List<Button>();
     readonly ToolTip hint = new ToolTip();
 
@@ -662,7 +701,7 @@ public sealed class PickerPane : Panel
         swatch.FlatAppearance.BorderSize = 1;
         for (int i = 0; i < 20; i++)
         {
-            Button button = new Button();
+            Button button = new PickerRoundButton(false);
             int index = i;
             Configure(button, "Проба " + (i + 1), delegate
             {
@@ -712,23 +751,30 @@ public sealed class PickerPane : Panel
     int RowHeight { get { return Math.Max(23, TextRenderer.MeasureText("M", hex.Font).Height + 4); } }
     public Size MinimumLeafSize
     {
-        get { return new Size(Math.Max(265, TextRenderer.MeasureText("CMYK 100, 100, 100, 100", hex.Font).Width + 82), RowHeight * 4 + 84); }
+        get
+        {
+            int row = RowHeight, chip = row + 2, side = 3 * row;
+            int text = TextRenderer.MeasureText("CMYK 100.100.100.100", hex.Font).Width;
+            return new Size(Math.Max(285, Math.Max(10*(chip+2)+22,side+text+34)), 4*row+2*chip+70);
+        }
     }
 
     void Arrange()
     {
         int row = RowHeight;
-        int side = Math.Min(62, Math.Max(40, row * 2));
-        swatch.Bounds = new Rectangle(2, 2, side, row * 3 - 4);
-        int x = side + 5, w = Math.Max(5, ClientSize.Width - x);
-        hex.Bounds = new Rectangle(x, 0, w, row);
-        rgb.Bounds = new Rectangle(x, row, w, row);
-        cmyk.Bounds = new Rectangle(x, row * 2, w, row);
-        clear.Bounds = new Rectangle(1, row * 3, ClientSize.Width - 2, row);
-        int cell = Math.Max(1, (ClientSize.Width - 2) / 10);
-        int h = Math.Max(18, Math.Min(30, (ClientSize.Height - row * 4 - 4) / 2));
-        for (int i = 0; i < samples.Count; i++)
-            samples[i].Bounds = new Rectangle(1 + i % 10 * cell, row * 4 + i / 10 * h, Math.Max(1, cell - 2), h - 2);
+        int side = row * 3;
+        swatch.Bounds = new Rectangle(2, 1, side, side);
+        int x = side + 12, w = Math.Max(5, ClientSize.Width - x);
+        hex.Bounds = new Rectangle(x, 1, w, row);
+        rgb.Bounds = new Rectangle(x, row+1, w, row);
+        cmyk.Bounds = new Rectangle(x, row*2+1, w, row);
+        int clearY=side+11;
+        int clearWidth=Math.Max(side+20,TextRenderer.MeasureText("Очистить",clear.Font).Width+26);
+        clear.Bounds=new Rectangle(2,clearY,clearWidth,row+6);
+        int chip=row+2, gap=2, start=clear.Bottom+9;
+        int columns=Math.Max(1,(ClientSize.Width-4+gap)/(chip+gap));
+        for(int i=0;i<samples.Count;i++)
+            samples[i].Bounds=new Rectangle(2+i%columns*(chip+gap),start+i/columns*(chip+gap),chip,chip);
     }
 
     public void ApplyStyle(Color paper, Color ink, Font font)
@@ -751,18 +797,19 @@ public sealed class PickerPane : Panel
         Color color = Color.FromArgb(data.PickedColor);
         SetSwatch(swatch, color);
         hex.Text = HexCode(color);
-        rgb.Text = "RGB " + RgbCode(color);
-        cmyk.Text = "CMYK " + CmykCode(color);
+        rgb.Text = "RGB " + RgbCode(color).Replace(", ", ".");
+        cmyk.Text = "CMYK " + CmykCode(color).Replace(", ", ".");
         for (int i = 0; i < samples.Count; i++)
         {
             bool exists = i < data.PickerHistory.Count;
             samples[i].Enabled = exists;
+            samples[i].Visible = exists;
             Color c = exists ? Color.FromArgb(data.PickerHistory[i]) : BackColor;
             SetSwatch(samples[i], c);
             samples[i].FlatAppearance.BorderColor = exists && c.ToArgb() == data.PickedColor ? ForeColor : BackColor;
             hint.SetToolTip(samples[i], exists ? HexCode(c) : "Нет пробы");
         }
-        Invalidate();
+        Arrange(); Invalidate();
     }
 }
 
@@ -853,7 +900,7 @@ sealed class ScreenPicker : Form
         monitor.Offset(-screenArea.X,-screenArea.Y);
         Rectangle available = DisplayRect(monitor);
         Rectangle point = DisplayRect(new Rectangle(p.X,p.Y,1,1));
-        const int size = 120, height = 140;
+        const int size = 120, height = 120;
         int x = point.X + 24, y = point.Y + 24;
         if (x + size > available.Right) x = point.X - size - 24;
         if (y + height > available.Bottom) y = point.Y - height - 24;
@@ -886,26 +933,41 @@ sealed class ScreenPicker : Form
         Color current = image.GetPixel(pixel.X,pixel.Y);
         Rectangle preview = DisplayRect(swatch); preview.Inflate(-2,-2);
         if (preview.Width > 0 && preview.Height > 0)
-            using (SolidBrush fill = new SolidBrush(current)) g.FillRectangle(fill,preview);
-        Rectangle lens = Lens(pixel);
-        g.FillRectangle(Brushes.Black,lens);
-        int sx=lens.X+5, sy=lens.Y+5;
-        using (SolidBrush fill = new SolidBrush(Color.Black))
-        using (Pen grid = new Pen(Color.FromArgb(85,0,0,0)))
         {
-            for(int y=0;y<11;y++) for(int x=0;x<11;x++)
-            {
-                int px=pixel.X+x-5, py=pixel.Y+y-5;
-                fill.Color = px>=0 && py>=0 && px<image.Width && py<image.Height ? image.GetPixel(px,py) : Color.Black;
-                g.FillRectangle(fill,sx+x*10,sy+y*10,10,10);
-                g.DrawRectangle(grid,sx+x*10,sy+y*10,10,10);
-            }
+            GraphicsState state = g.Save();
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (GraphicsPath path = PickerRoundButton.Shape(preview, Math.Max(4,Math.Min(10,preview.Height/7))))
+            using (SolidBrush fill = new SolidBrush(current)) g.FillPath(fill,path);
+            g.Restore(state);
         }
-        g.DrawRectangle(Pens.Black,sx+49,sy+49,12,12);
-        using(Pen border=new Pen(Color.White,2)) g.DrawRectangle(border,sx+50,sy+50,10,10);
-        TextRenderer.DrawText(g,PickerPane.HexCode(current),SystemFonts.MessageBoxFont,
-            new Rectangle(lens.X,lens.Y+115,lens.Width,23),Color.White,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
-        g.DrawRectangle(Pens.White,lens.X,lens.Y,lens.Width-1,lens.Height-1);
+        Rectangle lens = Lens(pixel);
+        Rectangle circle = new Rectangle(lens.X+1,lens.Y+1,lens.Width-2,lens.Height-2);
+        GraphicsState saved = g.Save();
+        using(GraphicsPath clip = new GraphicsPath())
+        {
+            clip.AddEllipse(circle);
+            g.SetClip(clip,CombineMode.Intersect);
+            int sx=lens.X+5, sy=lens.Y+5;
+            g.FillEllipse(Brushes.Black,circle);
+            using (SolidBrush fill = new SolidBrush(Color.Black))
+            {
+                for(int y=0;y<11;y++) for(int x=0;x<11;x++)
+                {
+                    int px=pixel.X+x-5, py=pixel.Y+y-5;
+                    fill.Color = px>=0 && py>=0 && px<image.Width && py<image.Height ? image.GetPixel(px,py) : current;
+                    // Extend the edge pixels to cover the circular clip completely.
+                    int dx=sx+x*10, dy=sy+y*10, w=10, h=10;
+                    if(x==0){dx-=5;w+=5;} if(x==10)w+=5;
+                    if(y==0){dy-=5;h+=5;} if(y==10)h+=5;
+                    g.FillRectangle(fill,dx,dy,w,h);
+                }
+            }
+            g.DrawRectangle(Pens.Black,sx+49,sy+49,12,12);
+            using(Pen border=new Pen(Color.White,2)) g.DrawRectangle(border,sx+50,sy+50,10,10);
+        }
+        g.Restore(saved);
+        g.SmoothingMode=SmoothingMode.AntiAlias;
+        using(Pen rim=new Pen(Color.Black,2)) g.DrawEllipse(rim,circle);
     }
 }
 
