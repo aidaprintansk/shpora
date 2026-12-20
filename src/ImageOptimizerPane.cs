@@ -14,9 +14,12 @@ using System.Threading.Tasks;
 sealed class ImageOptimizerEngine : IDisposable
 {
     readonly string root, exe, jpegtran;
+    readonly Func<bool> canceled;
+    void CheckCanceled(){if(canceled!=null&&canceled())throw new OperationCanceledException();}
     static readonly string[] formats={"","jpg","png","webp","avif"};
-    public ImageOptimizerEngine()
+    public ImageOptimizerEngine(Func<bool> canceled=null)
     {
+        this.canceled=canceled;CheckCanceled();
         root=Path.Combine(Path.GetTempPath(),"Shpora-images-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try {
@@ -24,6 +27,7 @@ sealed class ImageOptimizerEngine : IDisposable
             using(ZipArchive zip=new ZipArchive(input,ZipArchiveMode.Read))
                 foreach(ZipArchiveEntry entry in zip.Entries)
                 {
+                    CheckCanceled();
                     string p=Path.GetFullPath(Path.Combine(root,entry.FullName));
                     if(!p.StartsWith(root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new IOException("Invalid engine archive");
                     if(String.IsNullOrEmpty(entry.Name)){Directory.CreateDirectory(p);continue;}
@@ -51,6 +55,7 @@ sealed class ImageOptimizerEngine : IDisposable
     string Run(string args){return RunTool(exe,args);}
     string RunTool(string program,string args)
     {
+        CheckCanceled();
         ProcessStartInfo p=new ProcessStartInfo(program,args);
         p.WorkingDirectory=root;p.UseShellExecute=false;p.CreateNoWindow=true;
         p.RedirectStandardOutput=true;p.RedirectStandardError=true;
@@ -60,8 +65,11 @@ sealed class ImageOptimizerEngine : IDisposable
         {
             Task<string> stdout=Task.Factory.StartNew(()=>proc.StandardOutput.ReadToEnd());
             Task<string> stderr=Task.Factory.StartNew(()=>proc.StandardError.ReadToEnd());
-            if(!proc.WaitForExit(180000)){try{proc.Kill();}catch{}proc.WaitForExit();throw new IOException("Превышено время обработки");}
-            Task.WaitAll(stdout,stderr);
+            Stopwatch clock=Stopwatch.StartNew();
+            while(!proc.WaitForExit(100)){
+                bool stop=canceled!=null&&canceled();if(stop||clock.ElapsedMilliseconds>=180000){try{proc.Kill();}catch{}proc.WaitForExit();Task.WaitAll(stdout,stderr);if(stop)throw new OperationCanceledException();throw new IOException("Превышено время обработки");}
+            }
+            Task.WaitAll(stdout,stderr);CheckCanceled();
             if(proc.ExitCode!=0)throw new IOException(stderr.Result.Trim().Length==0?"Ошибка кодека":stderr.Result.Trim());
             return stdout.Result.Trim();
         }
@@ -124,8 +132,9 @@ sealed class ImageOptimizerEngine : IDisposable
         public bool Replaced;
         public override string ToString(){return Path.GetFileName(Source)+" — "+Message;}
     }
-    public Result Optimize(string source,string destination,int mode,int format,int quality,int side,bool strip,bool overwrite=false)
+    public Result Optimize(string source,string destination,int mode,int format,int quality,int side,bool strip,bool overwrite=false,bool measureOnly=false)
     {
+        CheckCanceled();
         string ext=Extension(source);if(ext==null)throw new IOException("Неподдерживаемый формат");
         string target=format>0&&format<formats.Length?formats[format]:ext;
         string input="input."+ext, output="output."+target;
@@ -138,7 +147,7 @@ sealed class ImageOptimizerEngine : IDisposable
             if(before.Transparent&&target=="jpg")throw new IOException("JPEG не поддерживает прозрачность; выберите PNG, WebP или AVIF");
             if(before.Cmyk&&target!="jpg")throw new IOException("Для сохранения CMYK выберите JPEG");
             bool jpegExact=mode==0&&ext=="jpg"&&target=="jpg";
-            if(jpegExact&&strip)throw new IOException("Для JPEG без потерь отключите удаление метаданных (сохраняется ориентация и ICC)");
+            if(jpegExact&&strip&&before.Orientation!="Undefined"&&before.Orientation!="TopLeft")throw new IOException("При удалении EXIF может потеряться ориентация JPEG; выберите сжатие выше 0");
             string args=Coder(ext)+":"+input;
             if(mode!=0||strip)args+=" -auto-orient";
             if(mode!=0&&side>0)args+=" -resize "+Quote(side+"x"+side+">");
@@ -147,7 +156,7 @@ sealed class ImageOptimizerEngine : IDisposable
             else if(target=="webp")args+=mode==0?" -define webp:lossless=true -define webp:method=6 -quality 100":" -define webp:method=6 -quality "+quality;
             else if(target=="avif")args+=mode==0?" -quality 100 -define heic:chroma=444":" -quality "+quality;
             else args+=" -sampling-factor "+(mode==1?"4:4:4":"4:2:0")+" -quality "+(mode==0?100:quality)+" -interlace Plane";
-            if(jpegExact)RunTool(jpegtran,"-copy all -optimize -progressive -outfile "+output+" "+input);
+            if(jpegExact)RunTool(jpegtran,"-copy "+(strip?"icc":"all")+" -optimize -progressive -outfile "+output+" "+input);
             else Run(args+" "+Coder(target)+":"+output);
             Info after=Read(output,target);
             if(before.Cmyk!=after.Cmyk||before.Transparent!=after.Transparent||before.Icc&&!after.Icc)
@@ -170,17 +179,19 @@ sealed class ImageOptimizerEngine : IDisposable
             }
             result.After=new FileInfo(b).Length;
             if(ext==target&&!strip&&(mode==0||side==0)&&result.After>=result.Before){result.After=result.Before;result.Message="уже оптимально";return result;}
-            if(overwrite)
+            CheckCanceled();
+            if(!measureOnly&&overwrite)
             {
                 if(ext!=target)throw new IOException("Перезапись возможна только в исходном формате");
                 ReplaceVerified(source,a,b);result.Output=source;result.Replaced=true;
             }
-            else result.Output=NewFile(destination,Path.GetFileNameWithoutExtension(source),target,b);
-            result.Message=SizeText(result.Before)+" / "+SizeText(result.After)+" ("+((result.After-result.Before)*100.0/result.Before).ToString("+0.#;-0.#;0")+"%)";
+            else if(!measureOnly)result.Output=NewFile(destination,Path.GetFileNameWithoutExtension(source),target,b);
+            result.Message=StatsText(result.Before,result.After);
             if(!SameDensity(before,after))result.Message+=" (DPI изменён)";
             return result;
         }finally{if(File.Exists(a))File.Delete(a);if(File.Exists(b))File.Delete(b);}
     }
+    public static string StatsText(long before,long after){return SizeText(before)+" / "+SizeText(after)+" "+(before>0?((after-before)*100.0/before).ToString("+0.#;-0.#;0")+"%":"—");}
     public static string SizeText(long n){return n>=1048576?(n/1048576.0).ToString("0.##")+" МБ":(n/1024.0).ToString("0.##")+" КБ";}
     public Bitmap Preview(string path)
     {
@@ -215,7 +226,17 @@ sealed class ImageOptimizerEngine : IDisposable
                 }
                 string jpg=Path.Combine(dir,"photo.jpg");
                 using(Bitmap bm=new Bitmap(320,200)){using(Graphics g=Graphics.FromImage(bm))g.Clear(Color.RoyalBlue);bm.Save(jpg,System.Drawing.Imaging.ImageFormat.Jpeg);}
+                int existing=Directory.GetFiles(dir).Length;
+                Result measured=engine.Optimize(jpg,null,1,4,85,120,false,false,true);
+                if(measured.Output!=null||measured.Before<=0||measured.After<=0||Directory.GetFiles(dir).Length!=existing)return false;
                 Result avif=engine.Optimize(jpg,dir,1,4,85,120,false);
+                if(avif.Before!=measured.Before||avif.After!=measured.After)return false;
+                Result dryJpeg=engine.Optimize(jpg,null,0,0,100,0,true,false,true);
+                if(dryJpeg.After<=0||dryJpeg.Output!=null)return false;
+                string tagged=Path.Combine(dir,"tagged.jpg"),local=Path.Combine(engine.root,"source-tag.jpg"),localOut=Path.Combine(engine.root,"tagged.jpg");
+                File.Copy(jpg,local);engine.Run("JPEG:source-tag.jpg -set comment "+Quote(new string('m',8000))+" JPEG:tagged.jpg");File.Copy(localOut,tagged);File.Delete(local);File.Delete(localOut);
+                Result keep=engine.Optimize(tagged,null,1,1,90,0,false,false,true), stripped=engine.Optimize(tagged,null,1,1,90,0,true,false,true);
+                if(keep.After<=stripped.After||keep.Output!=null||stripped.Output!=null)return false;
                 using(Bitmap av=engine.Preview(avif.Output))if(av.Width!=120||av.Height!=75)return false;
                 Result j=engine.Optimize(jpg,dir,0,0,90,0,false);
                 string target=Path.Combine(dir,"replace.png");File.Copy(src,target);
@@ -301,13 +322,15 @@ sealed class ImageCompressionSlider : Control
 sealed class ImageFileCard : Control
 {
     public List<string> Rows=new List<string>();
+    public List<string> Stats=new List<string>(), Details=new List<string>();
     public event Action AddRequested, ClearRequested, CompareRequested, SelectionChanged;
     int offset, selected=-1; public bool Busy;
     public int SelectedIndex{get{return selected;}set{selected=value;Invalidate();if(SelectionChanged!=null)SelectionChanged();}}
     public ImageFileCard(){SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw|ControlStyles.Selectable,true);TabStop=true;AccessibleName="Загрузка и список изображений";}
     int Row{get{return Math.Max(Font.Height+4,20);}}
     int VisibleRows{get{return Math.Max(1,(Height-35)/Row);}}
-    public void SetRows(List<string> rows){Rows=rows;offset=0;SelectedIndex=rows.Count==0?-1:0;Invalidate();}
+    public void SetRows(List<string> rows,List<string> stats){Rows=rows;Stats=stats;Details=new List<string>(rows);offset=0;SelectedIndex=rows.Count==0?-1:0;Invalidate();}
+    public void SetStat(int i,string value,string detail){if(i<0||i>=Stats.Count)return;Stats[i]=value;Details[i]=detail;Invalidate();if(i==selected&&SelectionChanged!=null)SelectionChanged();}
     protected override void OnMouseWheel(MouseEventArgs e){base.OnMouseWheel(e);offset=Math.Max(0,Math.Min(Math.Max(0,Rows.Count-VisibleRows),offset-Math.Sign(e.Delta)*3));Invalidate();}
     protected override void OnMouseDown(MouseEventArgs e)
     {
@@ -333,7 +356,14 @@ sealed class ImageFileCard : Control
         ImageUi.DrawText(g,"Файлов: "+Rows.Count,Font,new Rectangle(11,2,Math.Max(1,Width-102),26),ForeColor,TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
         using(Pen pen=new Pen(ForeColor,1.6f)){pen.StartCap=pen.EndCap=LineCap.Round;int x=Width-16,y=15;g.DrawLine(pen,x-5,y-5,x+5,y+5);g.DrawLine(pen,x-5,y+5,x+5,y-5);x-=30;g.DrawLine(pen,x-5,y,x+5,y);g.DrawLine(pen,x,y-5,x,y+5);x-=30;g.DrawRectangle(pen,x-6,y-5,8,10);g.DrawRectangle(pen,x-1,y-5,8,10);}
         offset=Math.Max(0,Math.Min(offset,Math.Max(0,Rows.Count-VisibleRows)));
-        for(int k=0;k<VisibleRows&&offset+k<Rows.Count;k++){int i=offset+k;Rectangle r=new Rectangle(7,30+k*Row,Math.Max(1,Width-24),Row);if(i==selected)using(Brush b=new SolidBrush(ImageUi.Mix(surface,ForeColor,.12)))using(GraphicsPath p=PickerRoundButton.Shape(r,4))g.FillPath(b,p);r.Inflate(-4,0);ImageUi.DrawText(g,Rows[i],Font,r,ForeColor,TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis);}
+        for(int k=0;k<VisibleRows&&offset+k<Rows.Count;k++){int i=offset+k;Rectangle r=new Rectangle(7,30+k*Row,Math.Max(1,Width-24),Row);if(i==selected)using(Brush b=new SolidBrush(ImageUi.Mix(surface,ForeColor,.12)))using(GraphicsPath p=PickerRoundButton.Shape(r,4))g.FillPath(b,p);r.Inflate(-4,0);
+            string stats=i<Stats.Count?Stats[i]:"";
+            using(Font small=new Font(Font.FontFamily,Math.Max(7f,Font.Size*.86f),Font.Style)){
+                int statWidth=Math.Min(Math.Max(0,r.Width-35),Math.Max(TextRenderer.MeasureText("999 КБ / 999 КБ -99%",small).Width,TextRenderer.MeasureText(stats,small).Width+3));
+                Rectangle nameBox=new Rectangle(r.X,r.Y,Math.Max(1,r.Width-statWidth-5),r.Height),statsBox=new Rectangle(r.Right-statWidth,r.Y,statWidth,r.Height);
+                ImageUi.DrawText(g,Rows[i],Font,nameBox,ForeColor,TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis);
+                ImageUi.DrawText(g,stats,small,statsBox,ForeColor,TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.Right|TextFormatFlags.EndEllipsis);
+            }}
         if(Rows.Count>VisibleRows){int track=Height-37,len=Math.Max(16,track*VisibleRows/Rows.Count),top=32+(track-len)*offset/Math.Max(1,Rows.Count-VisibleRows);using(Pen p=new Pen(ImageUi.Mix(surface,ForeColor,.3),2))g.DrawLine(p,Width-8,32,Width-8,Height-5);using(Pen p=new Pen(ForeColor,2.5f)){p.StartCap=p.EndCap=LineCap.Round;g.DrawLine(p,Width-8,top,Width-8,top+len);}}
     }
 }
@@ -402,6 +432,10 @@ public sealed class ImageOptimizerPane : Panel
     readonly TextBox path=new TextBox();
     readonly ToolTip hint=new ToolTip();
     bool busy, loading;
+    readonly System.Windows.Forms.Timer measureTimer=new System.Windows.Forms.Timer();
+    BackgroundWorker measureWorker;
+    int measureGeneration;
+    string measureKey="";
     int row {get{return Math.Max(28,Font.Height+11);}}
     int gap {get{return Math.Max(6,Font.Height/2);}}
     public Size MinimumLeafSize {get{return new Size(Math.Max(370,TextRenderer.MeasureText("Исходный формат",Font).Width+4*TextRenderer.MeasureText("WebP",Font).Width+85),Math.Max(460,9*row+7*gap+155));}}
@@ -426,11 +460,12 @@ public sealed class ImageOptimizerPane : Panel
         overwrite.CheckedChanged+=delegate{SettingsChanged();};path.TextChanged+=delegate{SettingsChanged();};
         browse.Click+=delegate{ChooseDirectory();};start.Click+=delegate{ProcessFiles();};
         card.AddRequested+=Choose;card.ClearRequested+=delegate{files.Clear();results.Clear();RefreshFiles();};card.CompareRequested+=CompareResult;
-        card.SelectionChanged+=delegate{int i=card.SelectedIndex;if(i>=0&&i<card.Rows.Count)hint.SetToolTip(card,card.Rows[i]+"\nДвойной щелчок — сравнить; + — добавить; × — очистить");};
+        card.SelectionChanged+=delegate{int i=card.SelectedIndex;if(i>=0&&i<card.Rows.Count)hint.SetToolTip(card,card.Rows[i]+"\n"+(i<card.Stats.Count?card.Stats[i]:"")+"\n"+(i<card.Details.Count?card.Details[i]:"")+"\nДвойной щелчок — сравнить; + — добавить; × — очистить");};
         foreach(Control c in new Control[]{this,card}){c.AllowDrop=true;c.DragEnter+=delegate(object sender,DragEventArgs e){e.Effect=!busy&&e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;};c.DragDrop+=delegate(object sender,DragEventArgs e){if(!busy&&e.Data.GetDataPresent(DataFormats.FileDrop))AddFiles((string[])e.Data.GetData(DataFormats.FileDrop));};}
         hint.SetToolTip(overwrite,"Только исходный формат и папка. Перед заменой потребуется подтверждение.");hint.SetToolTip(compression,"0 — без потерь; 10 — минимальное; 40 — среднее; 65 — сильное; 85 — экстремальное. PNG остаётся без потерь.");
         hint.SetToolTip(browse,"Выбрать папку");hint.SetToolTip(path,"Вставьте путь к существующей папке (Ctrl+V).");
-        Resize+=delegate{Arrange();};Disposed+=delegate{hint.Dispose();};SettingsChanged();RefreshFiles();
+        measureTimer.Interval=450;measureTimer.Tick+=delegate{measureTimer.Stop();BeginMeasure();};
+        Resize+=delegate{Arrange();};Disposed+=delegate{CancelMeasure();measureTimer.Dispose();hint.Dispose();};SettingsChanged();RefreshFiles();
     }
     public void FocusInput(){card.Focus();}
     public void ApplyStyle(Color paper,Color ink,Font font)
@@ -469,6 +504,8 @@ public sealed class ImageOptimizerPane : Panel
         string kind=compression.Value==0?"без потерь":compression.Value<=10?"минимальное":compression.Value<65?"среднее":compression.Value<85?"сильное":"экстремальное";
         title.Text="Степень сжатия · "+kind+(data.ImageMaxSide>0&&compression.Value!=0?" · ≤ "+data.ImageMaxSide+" px":"");
         save();UpdateButtons();
+        string key=data.ImageMode+":"+data.ImageFormat+":"+data.ImageQuality+":"+(data.ImageMode==0?0:data.ImageMaxSide)+":"+data.ImageStrip;
+        if(key!=measureKey){measureKey=key;ScheduleMeasure();}
     }
     void UpdateButtons()
     {
@@ -498,8 +535,68 @@ public sealed class ImageOptimizerPane : Panel
     }
     void RefreshFiles()
     {
-        List<string> rows=new List<string>();foreach(string p in files){string label=Path.GetFileName(p);try{label+="   "+ImageOptimizerEngine.SizeText(new FileInfo(p).Length);}catch{}rows.Add(label);}
-        card.SetRows(rows);status.Text="";UpdateButtons();
+        List<string> rows=new List<string>(),stats=new List<string>();foreach(string p in files){rows.Add(Path.GetFileName(p));stats.Add(PendingStat(p));}
+        card.SetRows(rows,stats);status.Text="";UpdateButtons();ScheduleMeasure();
+    }
+
+    static string PendingStat(string p){try{return ImageOptimizerEngine.SizeText(new FileInfo(p).Length)+" / …";}catch{return "…";}}
+    static string ResultStat(ImageOptimizerEngine.Result r,string p)
+    {
+        if(r==null||r.Before<=0){try{return ImageOptimizerEngine.SizeText(new FileInfo(p).Length)+" / ошибка";}catch{return "Ошибка";}}
+        return ImageOptimizerEngine.StatsText(r.Before,r.After);
+    }
+    void CancelMeasure()
+    {
+        measureGeneration++;measureTimer.Stop();
+        if(measureWorker!=null)measureWorker.CancelAsync();
+    }
+    void ScheduleMeasure()
+    {
+        CancelMeasure();
+        if(busy||files.Count==0)return;
+        results.Clear();
+        for(int i=0;i<files.Count&&i<card.Rows.Count;i++)card.SetStat(i,PendingStat(files[i]),"Ожидание расчёта");
+        status.Text="Расчёт…";measureTimer.Start();
+    }
+    void BeginMeasure()
+    {
+        if(IsDisposed||busy||files.Count==0)return;
+        if(measureWorker!=null){measureTimer.Start();return;}
+        string[] input=files.ToArray();int gen=measureGeneration,m=data.ImageMode,f=data.ImageFormat,q=data.ImageQuality,n=data.ImageMaxSide;bool remove=strip.Checked;
+        BackgroundWorker worker=new BackgroundWorker{WorkerReportsProgress=true,WorkerSupportsCancellation=true};measureWorker=worker;
+        ImageOptimizerEngine.Result[] values=new ImageOptimizerEngine.Result[input.Length];
+        worker.DoWork+=delegate(object sender,DoWorkEventArgs e)
+        {
+            try{
+                using(ImageOptimizerEngine engine=new ImageOptimizerEngine(()=>worker.CancellationPending))
+                for(int i=0;i<input.Length;i++){
+                    if(worker.CancellationPending){e.Cancel=true;return;}
+                    ImageOptimizerEngine.Result r;
+                    try{r=engine.Optimize(input[i],null,m,f,q,n,remove,false,true);}
+                    catch(OperationCanceledException){e.Cancel=true;return;}
+                    catch(Exception ex){r=new ImageOptimizerEngine.Result{Source=input[i],Message="Ошибка: "+ex.Message};}
+                    if(worker.CancellationPending){e.Cancel=true;return;}
+                    worker.ReportProgress(i,r);
+                }
+            }catch(OperationCanceledException){e.Cancel=true;}
+        };
+        worker.ProgressChanged+=delegate(object sender,ProgressChangedEventArgs e)
+        {
+            if(IsDisposed||busy||gen!=measureGeneration)return;
+            int i=e.ProgressPercentage;var r=(ImageOptimizerEngine.Result)e.UserState;values[i]=r;
+            card.SetStat(i,ResultStat(r,input[i]),r.Message);
+            status.Text="Расчёт "+(i+1)+" / "+input.Length;
+        };
+        worker.RunWorkerCompleted+=delegate(object sender,RunWorkerCompletedEventArgs e)
+        {
+            if(measureWorker==worker)measureWorker=null;worker.Dispose();
+            if(IsDisposed||busy||gen!=measureGeneration||e.Cancelled)return;
+            if(e.Error!=null){status.Text="Не удалось рассчитать: "+e.Error.Message;return;}
+            long before=0,after=0;int errors=0;
+            foreach(var r in values){if(r==null||r.Before<=0){errors++;continue;}before+=r.Before;after+=r.After;}
+            status.Text=(before>0?ImageOptimizerEngine.StatsText(before,after):"Нет результата")+(errors>0?" · ошибок: "+errors:"");
+        };
+        worker.RunWorkerAsync();
     }
     public void ChangeMaxSide()
     {
@@ -518,7 +615,7 @@ public sealed class ImageOptimizerPane : Panel
         if(!sourceDir){try{folder=Path.GetFullPath(path.Text.Trim().Trim('"'));if(!Directory.Exists(folder))throw new IOException();}catch{MessageBox.Show(FindForm(),"Вставьте путь к существующей папке или выберите её.","Сохранение");path.Focus();return;}}
         if(replace&&MessageBox.Show(FindForm(),"Заменить исходные файлы ("+files.Count+")? Уменьшение качества необратимо. Отдельные копии не будут созданы.","Перезапись исходников",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
         string[] input=files.ToArray();int m=data.ImageMode,f=data.ImageFormat,q=data.ImageQuality,n=data.ImageMaxSide;bool remove=strip.Checked;
-        results.Clear();for(int i=0;i<input.Length;i++)results.Add(null);
+        CancelMeasure();results.Clear();for(int i=0;i<input.Length;i++)results.Add(null);
         busy=true;UpdateButtons();status.Text="Подготовка…";
         BackgroundWorker worker=new BackgroundWorker{WorkerReportsProgress=true};
         worker.DoWork+=delegate{
@@ -532,7 +629,7 @@ public sealed class ImageOptimizerPane : Panel
         };
         worker.ProgressChanged+=delegate(object sender,ProgressChangedEventArgs e){
             if(IsDisposed)return;int i=e.ProgressPercentage;ImageOptimizerEngine.Result r=(ImageOptimizerEngine.Result)e.UserState;
-            results[i]=r;card.Rows[i]=r.ToString();card.Invalidate();status.Text=(i+1)+" / "+input.Length;
+            results[i]=r;card.SetStat(i,ResultStat(r,input[i]),r.Message);status.Text=(i+1)+" / "+input.Length;
         };
         worker.RunWorkerCompleted+=delegate(object sender,RunWorkerCompletedEventArgs e){
             worker.Dispose();if(IsDisposed)return;busy=false;
