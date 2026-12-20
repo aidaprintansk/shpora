@@ -46,6 +46,9 @@ public class SheetData
     public bool IsImageOptimizer = false;
     public int ImageMode = 0, ImageFormat = 0, ImageQuality = 90, ImageMaxSide = 0;
     public bool ImageStrip = false;
+    public int ImageCompression = -1;
+    public bool ImageSameFolder = true, ImageOverwrite = false;
+    public string ImageDestination = "";
     public string QrText = "";
     public bool QrRound = false, QrTransparent = false, QrWideMargin = false;
     public int QrDotMode = -1; // -1 preserves the previous shape-specific default
@@ -317,7 +320,7 @@ public class SheetManager : ApplicationContext
         d.IsChecklist = checklist;
         d.IsQr = qr;
         d.IsImageOptimizer = image;
-        if(image){d.W=420;d.H=480;d.RoundedCorners=true;}
+        if(image){d.W=430;d.H=495;d.RoundedCorners=true;}
         if (doom && parent != null && parent.IsDoom) { d.DoomExecutable = parent.DoomExecutable; d.DoomWad = parent.DoomWad; }
         if (calculator) { d.W = Math.Max(240, d.W); d.H = Math.Max(285, d.H); }
         if (picker) { d.W = Math.Max(265, d.W); d.H = Math.Max(200, d.H); }
@@ -677,7 +680,11 @@ public class Sheet : Form
             quiet.Click+=delegate{qr.ToggleWideMargin();};menu.Items.Add(quiet);
             menu.Items.Add("Лицензия ZXing.Net", null, delegate { qr.ShowLicense(); });
         }
-        if (imageOptimizer != null) menu.Items.Add("Лицензии оптимизатора", null, delegate { imageOptimizer.ShowLicenses(); });
+        if (imageOptimizer != null) {
+            menu.Items.Add("Изменить размер...", null, delegate { imageOptimizer.ChangeMaxSide(); });
+            menu.Items.Add("Сравнить оригинал и результат", null, delegate { imageOptimizer.CompareResult(); });
+            menu.Items.Add("Лицензии оптимизатора", null, delegate { imageOptimizer.ShowLicenses(); });
+        }
         if (doom == null && imageOptimizer == null) menu.Items.Add(qr != null ? "Копировать QR" : checklist != null ? "Копировать список" : picker != null ? "Копировать HEX" : (calculator == null ? "Копировать весь текст" : "Копировать результат"), null, delegate { CopyText(false); });
         menu.Items.Add("Добавить листок", null, delegate { manager.NewSheet(data); });
         ToolStripMenuItem programs = new ToolStripMenuItem("Программы");
@@ -2574,7 +2581,8 @@ static class Program
         source.Add(new SheetData { IsQr=true, QrText="https://aidaprint.ru/", QrRound=true, QrTransparent=true, QrPixels=2400, QrInk=Color.DarkGreen.ToArgb(), QrVCard=true, QrLogoPercent=19, QrWideMargin=true, QrDotMode=1, QrContactData=new QrContact{First="Никита",Last="Паздников",Phone="+79990000000"} });
         if (!QrDesign.SelfTest()) return 17;
         if (!ImageOptimizerEngine.SelfTest()) return 18;
-        source.Add(new SheetData { IsImageOptimizer=true, ImageMode=2, ImageFormat=3,ImageQuality=74,ImageMaxSide=1800,ImageStrip=true });
+        if (!ImageOptimizerPane.VerifyLayout()) return 19;
+        source.Add(new SheetData { IsImageOptimizer=true, ImageMode=2, ImageFormat=3,ImageQuality=74,ImageMaxSide=1800,ImageStrip=true, ImageCompression=26, ImageSameFolder=false, ImageOverwrite=true, ImageDestination=@"C:\Images" });
         if (!DoomBundle.VerifyResources()) return 13;
         if (!DoomPane.VerifyLayout()) return 14;
         if (!DoomPane.BuildArguments(@"C:\Games\my game.wad").StartsWith("-iwad \"")) return 12;
@@ -2585,7 +2593,7 @@ static class Program
             SheetStorage.Write(stream, source);
             stream.Position = 0;
             List<SheetData> result = (List<SheetData>)serializer.Deserialize(stream);
-            return result.Count == 8 && result[7].IsImageOptimizer && result[7].ImageMode==2 && result[7].ImageFormat==3 && result[7].ImageQuality==74 && result[7].ImageMaxSide==1800 && result[7].ImageStrip && result[6].IsQr && result[6].QrText=="https://aidaprint.ru/" && result[6].QrRound && result[6].QrTransparent && result[6].QrPixels==2400 && result[6].QrInk==Color.DarkGreen.ToArgb() && result[6].QrVCard && result[6].QrLogoPercent==19 && result[6].QrWideMargin && result[6].QrDotMode==1 && result[6].QrContactData.First=="Никита" && result[6].QrContactData.Phone=="+79990000000" && result[4].IsChecklist && result[4].ChecklistTitle=="Заказы" &&
+            return result.Count == 8 && result[7].IsImageOptimizer && result[7].ImageMode==2 && result[7].ImageFormat==3 && result[7].ImageQuality==74 && result[7].ImageMaxSide==1800 && result[7].ImageStrip && result[7].ImageCompression==26 && !result[7].ImageSameFolder && result[7].ImageOverwrite && result[7].ImageDestination==@"C:\Images" && result[6].IsQr && result[6].QrText=="https://aidaprint.ru/" && result[6].QrRound && result[6].QrTransparent && result[6].QrPixels==2400 && result[6].QrInk==Color.DarkGreen.ToArgb() && result[6].QrVCard && result[6].QrLogoPercent==19 && result[6].QrWideMargin && result[6].QrDotMode==1 && result[6].QrContactData.First=="Никита" && result[6].QrContactData.Phone=="+79990000000" && result[4].IsChecklist && result[4].ChecklistTitle=="Заказы" &&
                 result[4].ChecklistTasks.Count==2 && result[4].ChecklistTasks[0].Text=="Печать" && !result[4].ChecklistTasks[0].Done &&
                 result[4].ChecklistTasks[1].Text=="Макет" && result[4].ChecklistTasks[1].Done &&
                 result[5].IsChecklist && result[5].ChecklistTitle=="Дом" && result[5].ChecklistTasks.Count==1 &&
