@@ -22,3 +22,10 @@ ZXing.Net 0.16.11 (Apache License 2.0)
 Copyright ZXing.Net authors and ZXing authors.
 Upstream: https://github.com/micjahn/ZXing.Net/tree/v0.16.11.0
 The unmodified .NET Framework assembly is embedded in Shpora. COPYING is embedded and accessible through the QR sheet menu.
+
+ImageMagick 7.1.2-38 Q16 portable Windows x64, ImageMagick License (Apache-style).
+Upstream binary and source: https://github.com/ImageMagick/ImageMagick/releases/tag/7.1.2-38
+Included unchanged upstream portable package, including its notices and bundled libraries.
+libjpeg-turbo 3.2.2 Windows x64, IJG / modified BSD / zlib licenses.
+Binary and source: https://github.com/libjpeg-turbo/libjpeg-turbo/releases/tag/3.2.2
+Original upstream license files included in embedded archive, accessible via image optimizer menu.

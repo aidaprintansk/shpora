@@ -56,13 +56,30 @@ try {
 } finally { $archive.Dispose() }
 Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/micjahn/ZXing.Net/v0.16.11.0/COPYING' -OutFile 'build\zxing-license.txt'
 
+
+Get-PinnedBundle 'https://github.com/ImageMagick/ImageMagick/releases/download/7.1.2-38/ImageMagick-7.1.2-38-portable-Q16-x64.7z' 'build\magick.7z' '19fa9c5a02bbcb3f980f47b27d2fc3170dc94839dcd412661526676fd92b37a7'
+Get-PinnedBundle 'https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.2.2/libjpeg-turbo-3.2.2-vc-x64.exe' 'build\jpeg-turbo.exe' '840e57bcadd672694fdd7e5c1dee92b46a388a5c07d86cdd7189353ed1f4d702'
+$seven = (Get-Command 7z.exe -ErrorAction SilentlyContinue).Source
+if (!$seven) { $seven = Join-Path $env:ProgramFiles '7-Zip\7z.exe' }
+$bundle = Join-Path $PWD ('build\images-'+[guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $bundle | Out-Null
+& $seven x -y "-o$bundle\magick" build\magick.7z | Out-Host
+if ($LASTEXITCODE -ne 0) { throw 'ImageMagick extraction failed' }
+& $seven x -y "-o$bundle\jpeg" build\jpeg-turbo.exe | Out-Host
+if ($LASTEXITCODE -ne 0) { throw 'jpegtran extraction failed' }
+if (@(Get-ChildItem $bundle -Recurse -Filter magick.exe).Count -ne 1 -or @(Get-ChildItem $bundle -Recurse -Filter jpegtran.exe).Count -ne 1) { throw 'Image toolkit executable missing' }
+Copy-Item THIRD-PARTY-NOTICES.txt (Join-Path $bundle 'THIRD-PARTY-NOTICES.txt')
+$zipPath = Join-Path $PWD 'build\images.zip'
+if (Test-Path $zipPath) { Remove-Item -LiteralPath $zipPath }
+[System.IO.Compression.ZipFile]::CreateFromDirectory($bundle,$zipPath,[System.IO.Compression.CompressionLevel]::Optimal,$false)
+
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (!(Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
 if (!(Test-Path $csc)) { throw 'Microsoft .NET Framework compiler not found' }
-& $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 /win32icon:build\shpora.ico /out:dist\Shpora-Portable.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Xml.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll "/resource:build\doom-engine.zip,Shpora.Doom.Engine.zip" "/resource:build\doom-data.zip,Shpora.Doom.Data.zip" "/resource:build\doom-source.zip,Shpora.Doom.Source.zip" "/resource:THIRD-PARTY-NOTICES.txt,Shpora.Doom.Notices.txt" /reference:build\zxing.dll "/resource:build\zxing.dll,Shpora.Qr.ZXing.dll" "/resource:build\zxing-license.txt,Shpora.Qr.License" src\Shpora.cs src\QrPane.cs build\Version.cs
+& $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 /win32icon:build\shpora.ico /out:dist\Shpora-Portable.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Xml.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll "/resource:build\doom-engine.zip,Shpora.Doom.Engine.zip" "/resource:build\doom-data.zip,Shpora.Doom.Data.zip" "/resource:build\doom-source.zip,Shpora.Doom.Source.zip" "/resource:THIRD-PARTY-NOTICES.txt,Shpora.Doom.Notices.txt" /reference:build\zxing.dll "/resource:build\zxing.dll,Shpora.Qr.ZXing.dll" "/resource:build\zxing-license.txt,Shpora.Qr.License" "/resource:build\images.zip,Shpora.Images.zip" src\Shpora.cs src\QrPane.cs src\ImageOptimizerPane.cs build\Version.cs
 if ($LASTEXITCODE -ne 0) { throw 'Compilation failed' }
 $test = Start-Process -FilePath (Join-Path $PWD 'dist\Shpora-Portable.exe') -ArgumentList '--self-test' -Wait -PassThru
-if ($test.ExitCode -ne 0) { if (Test-Path dist\qr-test.log) { Get-Content dist\qr-test.log }; throw "Self-test failed: $($test.ExitCode)" }
+if ($test.ExitCode -ne 0) { if (Test-Path dist\qr-test.log) { Get-Content dist\qr-test.log }; if (Test-Path dist\image-test.log) { Get-Content dist\image-test.log }; throw "Self-test failed: $($test.ExitCode)" }
 $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
 if (!(Test-Path $iscc)) { $iscc = (Get-Command ISCC.exe -ErrorAction Stop).Source }
 & $iscc "/DAppVersion=$version" installer\Shpora.iss
