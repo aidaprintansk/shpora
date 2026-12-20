@@ -574,8 +574,8 @@ public sealed class ImageOptimizerPane : Panel
     }
     public void CompareResult()
     {
-        if(busy||card.SelectedIndex<0||list.SelectedIndex>=results.Count)return;
-        ImageOptimizerEngine.Result r=results[list.SelectedIndex];if(r==null||r.Output==null||r.Replaced){if(r!=null&&r.Replaced)MessageBox.Show(FindForm(),"Исходник был заменён. Для сравнения сохраните отдельную копию.","Сравнение");return;}
+        if(busy||card.SelectedIndex<0||card.SelectedIndex>=results.Count)return;
+        ImageOptimizerEngine.Result r=results[card.SelectedIndex];if(r==null||r.Output==null||r.Replaced){if(r!=null&&r.Replaced)MessageBox.Show(FindForm(),"Исходник был заменён. Для сравнения сохраните отдельную копию.","Сравнение");return;}
         busy=true;UpdateButtons();BackgroundWorker worker=new BackgroundWorker();
         worker.DoWork+=delegate(object sender,DoWorkEventArgs e){
             using(ImageOptimizerEngine engine=new ImageOptimizerEngine()){
