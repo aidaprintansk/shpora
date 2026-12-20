@@ -682,7 +682,6 @@ public class Sheet : Form
         }
         if (imageOptimizer != null) {
             menu.Items.Add("Изменить размер...", null, delegate { imageOptimizer.ChangeMaxSide(); });
-            menu.Items.Add("Сравнить оригинал и результат", null, delegate { imageOptimizer.CompareResult(); });
             menu.Items.Add("Лицензии оптимизатора", null, delegate { imageOptimizer.ShowLicenses(); });
         }
         if (doom == null && imageOptimizer == null) menu.Items.Add(qr != null ? "Копировать QR" : checklist != null ? "Копировать список" : picker != null ? "Копировать HEX" : (calculator == null ? "Копировать весь текст" : "Копировать результат"), null, delegate { CopyText(false); });

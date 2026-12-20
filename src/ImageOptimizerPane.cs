@@ -323,9 +323,9 @@ sealed class ImageFileCard : Control
 {
     public List<string> Rows=new List<string>();
     public List<string> Stats=new List<string>(), Details=new List<string>();
-    public event Action AddRequested, ClearRequested, CompareRequested, SelectionChanged;
+    public event Action AddRequested, ClearRequested, RemoveRequested, SelectionChanged;
     int offset, selected=-1; public bool Busy;
-    public int SelectedIndex{get{return selected;}set{selected=value;Invalidate();if(SelectionChanged!=null)SelectionChanged();}}
+    public int SelectedIndex{get{return selected;}set{selected=Rows.Count==0?-1:Math.Max(0,Math.Min(Rows.Count-1,value));if(selected>=0){if(selected<offset)offset=selected;else if(selected>=offset+VisibleRows)offset=selected-VisibleRows+1;}Invalidate();if(SelectionChanged!=null)SelectionChanged();}}
     public ImageFileCard(){SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw|ControlStyles.Selectable,true);TabStop=true;AccessibleName="Загрузка и список изображений";}
     int Row{get{return Math.Max(Font.Height+4,20);}}
     int VisibleRows{get{return Math.Max(1,(Height-35)/Row);}}
@@ -336,13 +336,12 @@ sealed class ImageFileCard : Control
     {
         base.OnMouseDown(e);if(Busy||e.Button!=MouseButtons.Left)return;Focus();
         if(Rows.Count==0){if(AddRequested!=null)AddRequested();return;}
-        if(e.Y<30){if(e.X>Width-30){if(ClearRequested!=null)ClearRequested();}else if(e.X>Width-60){if(AddRequested!=null)AddRequested();}else if(e.X>Width-90){if(CompareRequested!=null)CompareRequested();}return;}
+        if(e.Y<30){if(e.X>Width-30){if(ClearRequested!=null)ClearRequested();}else if(e.X>Width-60){if(AddRequested!=null)AddRequested();}else if(e.X>Width-90){if(selected>=0&&RemoveRequested!=null)RemoveRequested();}return;}
         if(e.X>Width-14&&Rows.Count>VisibleRows){offset=Math.Max(0,Math.Min(Rows.Count-VisibleRows,(e.Y-32)*(Rows.Count-VisibleRows)/Math.Max(1,Height-36)));Invalidate();return;}
         int i=offset+(e.Y-30)/Row;if(i>=0&&i<Rows.Count)SelectedIndex=i;
     }
-    protected override void OnMouseDoubleClick(MouseEventArgs e){base.OnMouseDoubleClick(e);if(!Busy&&Rows.Count>0&&e.Y>=30&&CompareRequested!=null)CompareRequested();}
-    protected override bool IsInputKey(Keys k){return k==Keys.Up||k==Keys.Down||base.IsInputKey(k);}
-    protected override void OnKeyDown(KeyEventArgs e){base.OnKeyDown(e);if(Busy)return;if(e.KeyCode==Keys.Enter){if(Rows.Count==0){if(AddRequested!=null)AddRequested();}else if(CompareRequested!=null)CompareRequested();e.Handled=true;}if(Rows.Count>0&&(e.KeyCode==Keys.Up||e.KeyCode==Keys.Down)){SelectedIndex=Math.Max(0,Math.Min(Rows.Count-1,selected+(e.KeyCode==Keys.Up?-1:1)));offset=Math.Max(0,Math.Min(selected,Math.Max(offset,selected-VisibleRows+1)));Invalidate();e.Handled=true;}}
+    protected override bool IsInputKey(Keys k){return k==Keys.Up||k==Keys.Down||k==Keys.Delete||base.IsInputKey(k);}
+    protected override void OnKeyDown(KeyEventArgs e){base.OnKeyDown(e);if(Busy)return;if(e.KeyCode==Keys.Delete&&selected>=0){if(RemoveRequested!=null)RemoveRequested();e.Handled=true;e.SuppressKeyPress=true;}else if(e.KeyCode==Keys.Enter&&Rows.Count==0){if(AddRequested!=null)AddRequested();e.Handled=true;}if(Rows.Count>0&&(e.KeyCode==Keys.Up||e.KeyCode==Keys.Down)){SelectedIndex=Math.Max(0,Math.Min(Rows.Count-1,selected+(e.KeyCode==Keys.Up?-1:1)));offset=Math.Max(0,Math.Min(selected,Math.Max(offset,selected-VisibleRows+1)));Invalidate();e.Handled=true;}}
     protected override void OnPaint(PaintEventArgs e)
     {
         Graphics g=e.Graphics;g.Clear(BackColor);if(Width<5||Height<5)return;g.SmoothingMode=SmoothingMode.AntiAlias;
@@ -354,7 +353,7 @@ sealed class ImageFileCard : Control
             ImageUi.DrawText(g,"Перетащите изображения\nили нажмите для загрузки",Font,new Rectangle(8,y+d/2+3,Width-16,Math.Max(Font.Height*2+2,Height-y-d/2-7)),ForeColor,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.WordBreak);return;
         }
         ImageUi.DrawText(g,"Файлов: "+Rows.Count,Font,new Rectangle(11,2,Math.Max(1,Width-102),26),ForeColor,TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
-        using(Pen pen=new Pen(ForeColor,1.6f)){pen.StartCap=pen.EndCap=LineCap.Round;int x=Width-16,y=15;g.DrawLine(pen,x-5,y-5,x+5,y+5);g.DrawLine(pen,x-5,y+5,x+5,y-5);x-=30;g.DrawLine(pen,x-5,y,x+5,y);g.DrawLine(pen,x,y-5,x,y+5);x-=30;g.DrawRectangle(pen,x-6,y-5,8,10);g.DrawRectangle(pen,x-1,y-5,8,10);}
+        using(Pen pen=new Pen(ForeColor,1.6f)){pen.StartCap=pen.EndCap=LineCap.Round;int x=Width-16,y=15;g.DrawLine(pen,x-5,y-5,x+5,y+5);g.DrawLine(pen,x-5,y+5,x+5,y-5);x-=30;g.DrawLine(pen,x-5,y,x+5,y);g.DrawLine(pen,x,y-5,x,y+5);x-=30;g.DrawLine(pen,x-7,y-5,x+7,y-5);g.DrawLine(pen,x-3,y-8,x+3,y-8);g.DrawLines(pen,new Point[]{new Point(x-5,y-3),new Point(x-4,y+7),new Point(x+4,y+7),new Point(x+5,y-3)});g.DrawLine(pen,x-1,y-2,x-1,y+4);g.DrawLine(pen,x+1,y-2,x+1,y+4);}
         offset=Math.Max(0,Math.Min(offset,Math.Max(0,Rows.Count-VisibleRows)));
         for(int k=0;k<VisibleRows&&offset+k<Rows.Count;k++){int i=offset+k;Rectangle r=new Rectangle(7,30+k*Row,Math.Max(1,Width-24),Row);if(i==selected)using(Brush b=new SolidBrush(ImageUi.Mix(surface,ForeColor,.12)))using(GraphicsPath p=PickerRoundButton.Shape(r,4))g.FillPath(b,p);r.Inflate(-4,0);
             string stats=i<Stats.Count?Stats[i]:"";
@@ -444,7 +443,7 @@ public sealed class ImageOptimizerPane : Panel
         data=sheet;this.save=save;
         SetStyle(ControlStyles.ResizeRedraw|ControlStyles.OptimizedDoubleBuffer|ControlStyles.AllPaintingInWmPaint,true);
         title.TextAlign=ContentAlignment.MiddleLeft;status.TextAlign=ContentAlignment.MiddleCenter;status.AutoEllipsis=true;
-        start.Text="Сжать и сохранить";browse.Text="…";strip.Text="Удалить EXIF / XMP / IPTC";same.Text="Сохранить в ту же директорию";overwrite.Text="С перезаписью исходника";
+        start.Text="Сжать и сохранить";browse.Text="…";strip.Text="Удалить метаданные";same.Text="Сохранить в ту же директорию";overwrite.Text="С перезаписью исходника";
         foreach(Control c in new Control[]{card,title,compression,strip,same,overwrite,start,status,pathFrame,browse})Controls.Add(c);
         path.BorderStyle=BorderStyle.None;path.AccessibleName="Путь к папке сохранения";pathFrame.Controls.Add(path);
         pathFrame.Paint+=delegate(object sender,PaintEventArgs e){if(pathFrame.Width<4||pathFrame.Height<4)return;e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;using(GraphicsPath p=PickerRoundButton.Shape(new Rectangle(1,1,pathFrame.Width-3,pathFrame.Height-3),6))using(Pen pen=new Pen(ForeColor,1))e.Graphics.DrawPath(pen,p);};
@@ -459,10 +458,11 @@ public sealed class ImageOptimizerPane : Panel
         strip.CheckedChanged+=delegate{SettingsChanged();};same.CheckedChanged+=delegate{if(!same.Checked)overwrite.Checked=false;if(!same.Checked&&String.IsNullOrWhiteSpace(path.Text)&&files.Count>0)path.Text=Path.GetDirectoryName(files[0]);SettingsChanged();Arrange();};
         overwrite.CheckedChanged+=delegate{SettingsChanged();};path.TextChanged+=delegate{SettingsChanged();};
         browse.Click+=delegate{ChooseDirectory();};start.Click+=delegate{ProcessFiles();};
-        card.AddRequested+=Choose;card.ClearRequested+=delegate{files.Clear();results.Clear();RefreshFiles();};card.CompareRequested+=CompareResult;
-        card.SelectionChanged+=delegate{int i=card.SelectedIndex;if(i>=0&&i<card.Rows.Count)hint.SetToolTip(card,card.Rows[i]+"\n"+(i<card.Stats.Count?card.Stats[i]:"")+"\n"+(i<card.Details.Count?card.Details[i]:"")+"\nДвойной щелчок — сравнить; + — добавить; × — очистить");};
+        card.AddRequested+=Choose;card.ClearRequested+=delegate{files.Clear();results.Clear();RefreshFiles();};card.RemoveRequested+=RemoveSelected;
+        card.SelectionChanged+=delegate{int i=card.SelectedIndex;if(i>=0&&i<card.Rows.Count)hint.SetToolTip(card,card.Rows[i]+"\n"+(i<card.Stats.Count?card.Stats[i]:"")+"\n"+(i<card.Details.Count?card.Details[i]:"")+"\nКорзина / Delete — убрать выбранный; + — добавить; × — очистить");};
         foreach(Control c in new Control[]{this,card}){c.AllowDrop=true;c.DragEnter+=delegate(object sender,DragEventArgs e){e.Effect=!busy&&e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;};c.DragDrop+=delegate(object sender,DragEventArgs e){if(!busy&&e.Data.GetDataPresent(DataFormats.FileDrop))AddFiles((string[])e.Data.GetData(DataFormats.FileDrop));};}
         hint.SetToolTip(overwrite,"Только исходный формат и папка. Перед заменой потребуется подтверждение.");hint.SetToolTip(compression,"0 — без потерь; 10 — минимальное; 40 — среднее; 65 — сильное; 85 — экстремальное. PNG остаётся без потерь.");
+        hint.SetToolTip(strip,"Удаляет EXIF, XMP, IPTC и комментарии: GPS, данные камеры и другие служебные сведения. Обычно экономия небольшая; ICC-профиль сохраняется.\nДля архива оригиналов лучше не включать.");
         hint.SetToolTip(browse,"Выбрать папку");hint.SetToolTip(path,"Вставьте путь к существующей папке (Ctrl+V).");
         measureTimer.Interval=450;measureTimer.Tick+=delegate{measureTimer.Stop();BeginMeasure();};
         Resize+=delegate{Arrange();};Disposed+=delegate{CancelMeasure();measureTimer.Dispose();hint.Dispose();};SettingsChanged();RefreshFiles();
@@ -532,6 +532,14 @@ public sealed class ImageOptimizerPane : Panel
         foreach(string p in paths){if(!File.Exists(p)||ImageOptimizerEngine.Extension(p)==null)continue;bool exists=false;foreach(string f in files)if(String.Equals(f,p,StringComparison.OrdinalIgnoreCase)){exists=true;break;}if(!exists)files.Add(p);}
         if(!same.Checked&&String.IsNullOrWhiteSpace(path.Text)&&files.Count>0)path.Text=Path.GetDirectoryName(files[0]);
         results.Clear();RefreshFiles();
+    }
+    void RemoveSelected()
+    {
+        if(busy)return;
+        int index=card.SelectedIndex;if(index<0||index>=files.Count)return;
+        // Only the in-memory queue is edited. Never delete or rename the original.
+        files.RemoveAt(index);results.Clear();RefreshFiles();
+        if(files.Count>0)card.SelectedIndex=Math.Min(index,files.Count-1);
     }
     void RefreshFiles()
     {
@@ -650,6 +658,13 @@ public sealed class ImageOptimizerPane : Panel
                 foreach(Control c in new Control[]{p.card,p.compression,p.formats[4],p.start,p.same,p.overwrite,p.status})if(c.Right>p.Width||c.Bottom>p.Height||c.Top<0)return false;
                 if(!source&&(p.pathFrame.Bottom>p.Height||p.browse.Right>p.Width))return false;
             }
+            string first=Path.GetTempFileName(),second=Path.GetTempFileName();
+            try{
+                File.WriteAllText(second,"original");p.files.Add(first);p.files.Add(second);p.RefreshFiles();p.card.SelectedIndex=1;
+                p.RemoveSelected();
+                if(p.files.Count!=1||p.files[0]!=first||p.card.Rows.Count!=1||p.card.Stats.Count!=1||p.card.SelectedIndex!=0||File.ReadAllText(second)!="original")return false;
+                p.RemoveSelected();if(p.files.Count!=0||p.card.Rows.Count!=0||p.card.SelectedIndex!=-1||!File.Exists(first))return false;
+            }finally{File.Delete(first);File.Delete(second);}
         }
         return true;
     }
@@ -668,29 +683,5 @@ public sealed class ImageOptimizerPane : Panel
             }
             dialog.Controls.Add(box);box.SelectionStart=0;dialog.ShowDialog(FindForm());
         }
-    }
-    public void CompareResult()
-    {
-        if(busy||card.SelectedIndex<0||card.SelectedIndex>=results.Count)return;
-        ImageOptimizerEngine.Result r=results[card.SelectedIndex];if(r==null||r.Output==null||r.Replaced){if(r!=null&&r.Replaced)MessageBox.Show(FindForm(),"Исходник был заменён. Для сравнения сохраните отдельную копию.","Сравнение");return;}
-        busy=true;UpdateButtons();BackgroundWorker worker=new BackgroundWorker();
-        worker.DoWork+=delegate(object sender,DoWorkEventArgs e){
-            using(ImageOptimizerEngine engine=new ImageOptimizerEngine()){
-                Bitmap a=engine.Preview(r.Source);try{e.Result=new Bitmap[]{a,engine.Preview(r.Output)};}catch{a.Dispose();throw;}
-            }
-        };
-        worker.RunWorkerCompleted+=delegate(object sender,RunWorkerCompletedEventArgs e){
-            worker.Dispose();if(IsDisposed){if(e.Error==null&&e.Result is Bitmap[])foreach(Bitmap b in (Bitmap[])e.Result)b.Dispose();return;}
-            busy=false;UpdateButtons();if(e.Error!=null){MessageBox.Show(FindForm(),e.Error.Message,"Сравнение");return;}
-            Bitmap[] images=(Bitmap[])e.Result;
-            try{
-                using(Form dialog=new Form{Text="Сравнение — 100%",StartPosition=FormStartPosition.CenterParent,Size=new Size(850,650),BackColor=BackColor,ForeColor=ForeColor,Font=Font})
-                using(Panel scroll=new Panel{Dock=DockStyle.Fill,AutoScroll=true,BackColor=Color.DimGray})
-                using(PictureBox picture=new PictureBox{SizeMode=PictureBoxSizeMode.AutoSize,Image=images[0]})
-                using(Button toggle=new PickerRoundButton(true){Dock=DockStyle.Top,Height=36,Text="Оригинал · нажмите для результата",BackColor=BackColor,ForeColor=ForeColor})
-                {bool second=false;toggle.Click+=delegate{Point pos=scroll.AutoScrollPosition;second=!second;picture.Image=images[second?1:0];scroll.AutoScrollPosition=new Point(-pos.X,-pos.Y);toggle.Text=second?"Результат · нажмите для оригинала":"Оригинал · нажмите для результата";};scroll.Controls.Add(picture);dialog.Controls.Add(scroll);dialog.Controls.Add(toggle);dialog.ShowDialog(FindForm());}
-            }finally{foreach(Bitmap b in images)b.Dispose();}
-        };
-        worker.RunWorkerAsync();
     }
 }
