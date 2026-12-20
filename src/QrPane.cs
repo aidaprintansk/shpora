@@ -138,9 +138,10 @@ sealed class QrDesign
     readonly SheetData data;
     public readonly int Modules, Units, Quiet;
     readonly bool roundDots;
+    public readonly bool RoundFinders;
     public readonly string Payload;
     readonly Color ink, paper;
-    public QrDesign(SheetData d,int roundGap=2)
+    public QrDesign(SheetData d,int roundGap=1,bool allowRoundFinders=true)
     {
         data=d;
         Payload=d.QrVCard?(d.QrContactData==null?"":d.QrContactData.Payload()):(d.QrText??"");
@@ -169,13 +170,38 @@ sealed class QrDesign
             if(match)for(int dy=-2;dy<=2;dy++)for(int dx=-2;dx<=2;dx++)protect[x+dx,y+dy]=true;
         }
         roundDots=d.QrDotMode==1||(d.QrDotMode<0&&d.QrRound);
-        Quiet=d.QrRound&&!d.QrWideMargin?Math.Max(2,Math.Min(5,roundGap)):4;
+        RoundFinders=roundDots&&allowRoundFinders;
+        Quiet=d.QrRound&&!d.QrWideMargin?Math.Max(1,Math.Min(5,roundGap)):4;
         Units=d.QrRound?(int)Math.Ceiling((Modules+2*Quiet)*Math.Sqrt(2.0))+2:Modules+8;
         ink=Color.FromArgb(d.QrInk);paper=Color.FromArgb(d.QrPaper);
     }
     static string Hex(Color c){return String.Format(CultureInfo.InvariantCulture,"#{0:X2}{1:X2}{2:X2}",c.R,c.G,c.B);}
     static string Num(double n){return n.ToString("0.####",CultureInfo.InvariantCulture);}
     bool Dot(int x,int y){return roundDots&&!protect[x,y];}
+    bool Finder(int x,int y)
+    {
+        return (x<7&&y<7)||(x>=Modules-7&&y<7)||(x<7&&y>=Modules-7);
+    }
+    IEnumerable<Point> FinderOrigins()
+    {
+        yield return new Point(0,0);yield return new Point(Modules-7,0);yield return new Point(0,Modules-7);
+    }
+    void DrawRoundFinders(Graphics g,Brush fore,int start,int step)
+    {
+        if(!RoundFinders)return;
+        g.SmoothingMode=SmoothingMode.AntiAlias;
+        foreach(Point p in FinderOrigins())
+        {
+            float x=start+p.X*step,y=start+p.Y*step;
+            using(GraphicsPath ring=new GraphicsPath(FillMode.Alternate))
+            {
+                ring.AddEllipse(x,y,7*step,7*step);
+                ring.AddEllipse(x+step,y+step,5*step,5*step);
+                g.FillPath(fore,ring);
+            }
+            g.FillEllipse(fore,x+2*step,y+2*step,3*step,3*step);
+        }
+    }
     double LogoUnits {get{return Math.Max(1.6,Modules*Math.Max(8,Math.Min(25,data.QrLogoPercent))/100.0);}}
     // Artwork only: no data outside the protected square. Compact style has a reduced quiet zone.
     IEnumerable<Point> Decoration()
@@ -220,13 +246,14 @@ sealed class QrDesign
                 if(data.QrRound){g.SmoothingMode=SmoothingMode.AntiAlias;g.FillEllipse(back,0,0,pixels,pixels);}
                 else g.FillRectangle(back,0,0,pixels,pixels);
             }
-            for(int y=0;y<Modules;y++)for(int x=0;x<Modules;x++)if(matrix[x,y])
+            for(int y=0;y<Modules;y++)for(int x=0;x<Modules;x++)if(matrix[x,y]&&(!RoundFinders||!Finder(x,y)))
             {
                 int px=start+x*step,py=start+y*step;
                 if(Dot(x,y))
                 {g.SmoothingMode=SmoothingMode.AntiAlias;g.FillEllipse(fore,px+step*.015f,py+step*.015f,step*.97f,step*.97f);}
                 else {g.SmoothingMode=SmoothingMode.None;g.FillRectangle(fore,px,py,step,step);}
             }
+            DrawRoundFinders(g,fore,start,step);
             if(data.QrRound)
             {
                 g.SmoothingMode=SmoothingMode.AntiAlias;
@@ -260,11 +287,17 @@ sealed class QrDesign
             else sb.Append("<rect width=\"100%\" height=\"100%\" fill=\"").Append(Hex(paper)).Append("\"/>\n");
         }
         sb.Append("<g fill=\"").Append(Hex(ink)).Append("\">\n");
-        for(int y=0;y<Modules;y++)for(int x=0;x<Modules;x++)if(matrix[x,y])
+        for(int y=0;y<Modules;y++)for(int x=0;x<Modules;x++)if(matrix[x,y]&&(!RoundFinders||!Finder(x,y)))
         {
             double px=start+x,py=start+y;
             if(Dot(x,y))sb.Append("<circle cx=\"").Append(Num(px+.5)).Append("\" cy=\"").Append(Num(py+.5)).Append("\" r=\"0.485\"/>\n");
             else sb.Append("<rect x=\"").Append(Num(px)).Append("\" y=\"").Append(Num(py)).Append("\" width=\"1\" height=\"1\"/>\n");
+        }
+        if(RoundFinders)foreach(Point finder in FinderOrigins())
+        {
+            string cx=Num(start+finder.X+3.5),cy=Num(start+finder.Y+3.5);
+            sb.Append("<circle cx=\"").Append(cx).Append("\" cy=\"").Append(cy).Append("\" r=\"3\" fill=\"none\" stroke=\"").Append(Hex(ink)).Append("\" stroke-width=\"1\"/>\n");
+            sb.Append("<circle cx=\"").Append(cx).Append("\" cy=\"").Append(cy).Append("\" r=\"1.5\"/>\n");
         }
         foreach(Point dot in Decoration())
         {
@@ -292,17 +325,49 @@ sealed class QrDesign
             return result!=null&&String.Equals(result.Text,expected,StringComparison.Ordinal);
         }
     }
+    public static bool VerifyTilted(Bitmap image,string expected)
+    {
+        int n=(int)Math.Ceiling(image.Width*1.25);
+        using(Bitmap angled=new Bitmap(n,n,PixelFormat.Format24bppRgb))
+        {
+            using(Graphics g=Graphics.FromImage(angled))
+            {
+                g.Clear(Color.White);g.TranslateTransform(n/2f,n/2f);g.RotateTransform(12f);
+                g.InterpolationMode=InterpolationMode.HighQualityBilinear;
+                g.DrawImage(image,new RectangleF(-image.Width/2f,-image.Height/2f,image.Width,image.Height),new RectangleF(0,0,image.Width,image.Height),GraphicsUnit.Pixel);
+            }
+            return Verify(angled,expected);
+        }
+    }
+    int PreviewPixels {get{return Units*Math.Max(6,(int)Math.Ceiling(480.0/Units));}}
+    bool VerifyRobust(Bitmap preview)
+    {
+        if(!Verify(preview,Payload))return false;
+        if(!data.QrRound&&!RoundFinders)return true;
+        int small=Math.Max(280,Units*4);
+        using(Bitmap b=Render(small))
+        {
+            if(!Verify(b,Payload)||!VerifyTilted(b,Payload))return false;
+        }
+        int target=data.QrPixels>=128&&data.QrPixels<=1600&&data.QrPixels>=Units*3?data.QrPixels:Math.Max(720,Units*6);
+        using(Bitmap b=Render(target))if(!Verify(b,Payload))return false;
+        return true;
+    }
     public static QrDesign CreateVerified(SheetData d,out Bitmap bitmap,out bool valid)
     {
         bitmap=null;valid=false;QrDesign last=null;
-        int first=d.QrRound&&!d.QrWideMargin?2:4,lastGap=d.QrRound&&!d.QrWideMargin?4:first;
+        int first=d.QrRound&&!d.QrWideMargin?1:4,lastGap=d.QrRound&&!d.QrWideMargin?4:first;
+        bool preferRound=d.QrDotMode==1||(d.QrDotMode<0&&d.QrRound);
+        // Prefer circular locators for dot style. Try successively larger clear zones before falling back to squares.
+        int passes=preferRound?2:1;
+        for(int pass=0;pass<passes;pass++)
         for(int gap=first;gap<=lastGap;gap++)
         {
             if(bitmap!=null){bitmap.Dispose();bitmap=null;}
-            last=new QrDesign(d,gap);
-            bitmap=last.Render(Math.Max(480,last.Units*6));
-            valid=Verify(bitmap,last.Payload);
-            if(valid)break;
+            last=new QrDesign(d,gap,pass==0);
+            bitmap=last.Render(last.PreviewPixels);
+            valid=last.VerifyRobust(bitmap);
+            if(valid)return last;
         }
         return last;
     }
@@ -342,13 +407,18 @@ sealed class QrDesign
             Bitmap shortBitmap;bool shortOk;QrDesign shortLogo=CreateVerified(d,out shortBitmap,out shortOk);
             using(shortBitmap)if(!shortOk)throw new InvalidOperationException("Circular QR with logo did not decode");
             using(Bitmap b=shortLogo.Render(600))if(!Verify(b,shortLogo.Payload))throw new InvalidOperationException("Circular QR with logo at export size did not decode");
+            stage="max logo";d.QrLogoPercent=25;
+            Bitmap maxLogo;bool maxOk;QrDesign maxDesign=CreateVerified(d,out maxLogo,out maxOk);
+            using(maxLogo)if(!maxOk)throw new InvalidOperationException("Logo 25 percent did not decode");
             stage="short circular";d.QrLogo="";
             Bitmap shortPlain;bool plainOk;QrDesign shortDesign=CreateVerified(d,out shortPlain,out plainOk);
             using(shortPlain)if(!plainOk||shortDesign.Quiet>=4)throw new InvalidOperationException("Compact circular QR did not decode");
+            if(!shortDesign.RoundFinders)throw new InvalidOperationException("Round finders did not decode for short QR");
+            if(!shortDesign.Svg(1200).Contains("stroke-width=\"1\""))throw new InvalidOperationException("Circular finders absent in SVG");
             int decorations=0;foreach(Point dot in shortDesign.Decoration())decorations++;
             if(decorations==0)throw new InvalidOperationException("Decoration missing");
-            d.QrWideMargin=true;QrDesign safe=new QrDesign(d);
-            using(Bitmap b=safe.Render(600))if(safe.Quiet!=4||!Verify(b,safe.Payload))throw new InvalidOperationException("Standard quiet zone failed");
+            d.QrWideMargin=true;Bitmap safeImage;bool safeOk;QrDesign safe=CreateVerified(d,out safeImage,out safeOk);
+            using(safeImage)if(safe.Quiet!=4||!safeOk)throw new InvalidOperationException("Standard quiet zone failed");
             d.QrWideMargin=false;
             stage="vCard";d.QrVCard=true;d.QrRound=false;d.QrDotMode=0;
             d.QrContactData=new QrContact{First="Никита",Last="Паздников",Company="Айда, Принт",Phone="+79990000000",Email="example@example.org",Website="aidaprint.ru",Address="Новосибирск; офис"};
@@ -609,7 +679,11 @@ public sealed class QrPane : Panel
         {
             Bitmap b;design=QrDesign.CreateVerified(data,out b,out valid);preview.SetImage(b);
             status.Text=valid?(data.QrTransparent?"✓ На белом фоне":"✓ Код считывается"):(String.IsNullOrEmpty(data.QrLogo)?"Не считывается — измените оформление":"Не считывается — уменьшите лого");
-            hint.SetToolTip(status,design.Quiet<4?"Компактное поле: "+design.Quiet+" модуля. Проверьте камерой; для печати можно выбрать стандартное поле 4 модуля в меню ○.":"Стандартная защитная зона 4 модуля. Проверьте на готовом макете.");
+            bool wantsRound=data.QrDotMode==1||(data.QrDotMode<0&&data.QrRound);
+            string info=design.Quiet<4?"Компактное поле: "+design.Quiet+" мод. Проверены разные размеры и наклон. Проверьте камерой; для печати доступно поле 4 модуля в меню ○.":"Стандартная защитная зона 4 модуля. Проверьте на готовом макете.";
+            if(wantsRound&&!design.RoundFinders)info+=" Круглые реперы не прошли проверку; сохранены квадратные.";
+            if(valid&&wantsRound&&!design.RoundFinders)status.Text="✓ Считывается (квадратные реперы)";
+            hint.SetToolTip(status,info);
             png.Enabled=svg.Enabled=valid;
         }
         catch{preview.SetImage(null);status.Text="Не удалось создать QR — проверьте текст";}
