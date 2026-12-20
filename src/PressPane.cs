@@ -226,6 +226,7 @@ internal sealed class PressPane : Panel
     void Switch(int index)
     {
         tab = index;
+        ShporaLog.Write("press.tab index="+index);
         SuspendLayout();
         for (int i=0; i<fields.Length; i++)
         {
@@ -296,17 +297,27 @@ internal sealed class PressPane : Panel
             int k = i;
             menu.Items.Add(options[k], null, delegate { select(k); });
         }
-        menu.Closed += delegate { menu.Dispose(); };
+        // Dispose after the menu has completed its click/close notification.
+        menu.Closed += delegate {
+            if (!IsDisposed && IsHandleCreated)
+            {
+                try { BeginInvoke((MethodInvoker)delegate { menu.Dispose(); }); }
+                catch (InvalidOperationException) { menu.Dispose(); }
+            }
+            else menu.Dispose();
+        };
         menu.Show(anchor, new Point(0,anchor.Height));
     }
 
     void ChooseMode()
     {
+        ShporaLog.Write("press.menu.rotation");
         Popup(mode, modes, delegate(int i) { rotation = i; Changed(); });
     }
 
     void Formats(int offset)
     {
+        ShporaLog.Write("press.menu.formats kind="+(offset==0?"sheet":"trim"));
         string[] formats = { "А0", "А1", "А2", "А3", "А4", "А5", "А6", "А7", "А8",
             "SRA3", "SRA2", "RA3", "B2", "B1", "Визитка", "Евровизитка", "Еврофлаер", "Открытка" };
         int[] widths = { 841,594,420,297,210,148,105,74,52,320,450,305,500,707,90,85,99,100 };
@@ -425,6 +436,7 @@ internal sealed class PressPane : Panel
 
     void Reverse()
     {
+        ShporaLog.Write("press.converter.reverse");
         if (summary.Length > 0)
         {
             decimal dpi = Read(13,1,20000,false);
@@ -459,7 +471,7 @@ internal sealed class PressPane : Panel
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { ready = false; hint.Dispose(); }
+        if (disposing && ready) { ShporaLog.Write("press.dispose"); ready = false; hint.Dispose(); }
         base.Dispose(disposing);
         if (disposing) { regular.Dispose(); bold.Dispose(); }
     }

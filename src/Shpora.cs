@@ -96,7 +96,8 @@ public class SheetManager : ApplicationContext
     public List<SheetData> Data = new List<SheetData>();
     readonly Dictionary<SheetData, Sheet> windows = new Dictionary<SheetData, Sheet>();
     readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
-    readonly string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Shpora");
+    readonly string folder;
+    readonly Func<UpdateDialog.ReleaseInfo> updateReader;
     bool saveWarning, readFailed;
     bool threadExiting;
     readonly System.Windows.Forms.Timer startupUpdateTimer = new System.Windows.Forms.Timer();
@@ -109,12 +110,18 @@ public class SheetManager : ApplicationContext
     DateTime lastTrayClick = DateTime.MinValue;
     public bool IsExiting { get; private set; }
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    public SheetManager()
+    public SheetManager() : this(null, UpdateDialog.ReadLatest) { }
+
+    internal SheetManager(string storageFolder, Func<UpdateDialog.ReleaseInfo> reader)
     {
+        folder = storageFolder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Shpora");
+        updateReader = reader;
+        ShporaLog.Write("manager.start");
         timer.Interval = 350;
         timer.Tick += delegate { timer.Stop(); Save(); };
         SetupTray();
         Load();
+        ShporaLog.Write("load.done count="+Data.Count+" readFailed="+readFailed);
         foreach (SheetData d in Data) if (!d.Closed) Open(d);
         if (windows.Count == 0)
         {
@@ -136,12 +143,15 @@ public class SheetManager : ApplicationContext
         {
             startupUpdateStarted = true;
             startupUpdateTimer.Stop();
+            ShporaLog.Write("update.check.begin");
             BackgroundWorker worker = new BackgroundWorker();
             worker.DoWork += delegate(object sender, DoWorkEventArgs e)
-            { e.Result = UpdateDialog.ReadLatest(); };
+            { e.Result = updateReader(); };
             worker.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs e)
             {
                 worker.Dispose();
+                if (e.Error != null) ShporaLog.Error("update.check.failed",e.Error);
+                else ShporaLog.Write("update.check.done");
                 if (threadExiting || IsExiting || IsUpdating || manualUpdateChecked || e.Error != null) return;
                 UpdateDialog.ReleaseInfo release = e.Result as UpdateDialog.ReleaseInfo;
                 if (release == null || release.Version <= UpdateDialog.CurrentVersion) return;
@@ -201,10 +211,12 @@ public class SheetManager : ApplicationContext
         trayMenu.Items.Add(trayToggle);
         trayToggle.Click += delegate { ToggleAllSheets(); };
         trayMenu.Items.Add(new ToolStripSeparator());
+        trayMenu.Items.Add("Открыть журнал", null, delegate { ShporaLog.Open(); });
         trayMenu.Items.Add("Выход", null, delegate
         {
             if (!Save()) return;
             IsExiting = true;
+            ShporaLog.Write("tray.exit.requested");
             Application.Exit();
         });
         trayMenu.Opening += delegate
@@ -232,6 +244,7 @@ public class SheetManager : ApplicationContext
 
     public void HideAllSheets()
     {
+        ShporaLog.Write("tray.hide.all");
         Save();
         foreach (Sheet f in new List<Sheet>(windows.Values))
             if (!f.IsDisposed) f.Hide();
@@ -240,6 +253,7 @@ public class SheetManager : ApplicationContext
 
     public void ShowAllSheets()
     {
+        ShporaLog.Write("tray.show.all");
         Sheet last = null;
         foreach (Sheet f in new List<Sheet>(windows.Values))
         {
@@ -262,6 +276,7 @@ public class SheetManager : ApplicationContext
     {
         if (threadExiting) return;
         threadExiting = true;
+        ShporaLog.Write("manager.exit updating="+IsUpdating+" userExit="+IsExiting);
         startupUpdateTimer.Stop(); startupUpdateTimer.Dispose();
         timer.Stop();
         tray.Visible = false;
@@ -337,16 +352,20 @@ public class SheetManager : ApplicationContext
     public void Open(SheetData d)
     {
         if (windows.ContainsKey(d)) return;
+        ShporaLog.Write("sheet.open.begin kind="+ShporaLog.Kind(d));
         d.Closed = false;
         Sheet f = new Sheet(this, d);
         windows.Add(d, f); f.Show(); QueueSave();
+        ShporaLog.Write("sheet.open kind="+ShporaLog.Kind(d)+" count="+windows.Count);
     }
     public void Closed(SheetData d)
     {
-        windows.Remove(d); Save();
-        if (windows.Count == 0) { timer.Stop(); ExitThread(); }
+        windows.Remove(d);
+        ShporaLog.Write("sheet.closed kind="+ShporaLog.Kind(d)+" remaining="+windows.Count);
+        Save();
+        if (windows.Count == 0) { ShporaLog.Write("manager.exit.last_sheet"); timer.Stop(); ExitThread(); }
     }
-    public void QueueSave() { timer.Stop(); timer.Start(); }
+    public void QueueSave() { if (threadExiting) return; timer.Stop(); timer.Start(); }
     void Load()
     {
         string file = Path.Combine(folder, "sheets.xml");
@@ -368,7 +387,7 @@ public class SheetManager : ApplicationContext
                 }
                 return;
             }
-            catch { }
+            catch (Exception ex) { ShporaLog.Error("load.failed",ex); }
         }
         if (found)
         {
@@ -379,9 +398,10 @@ public class SheetManager : ApplicationContext
     public bool IsUpdating { get; set; }
     public bool Save()
     {
-        if (readFailed) return false;
+        if (readFailed) { ShporaLog.Write("save.skipped.readFailed"); return false; }
         try
         {
+            ShporaLog.Write("save.begin count="+Data.Count);
             Directory.CreateDirectory(folder);
             string file = Path.Combine(folder, "sheets.xml"), temp = file + ".tmp";
             using (FileStream f = File.Create(temp))
@@ -389,12 +409,13 @@ public class SheetManager : ApplicationContext
             if (File.Exists(file)) File.Replace(temp, file, file + ".bak");
             else File.Move(temp, file);
             saveWarning = false;
+            ShporaLog.Write("save.ok");
             return true;
         }
         catch (Exception ex)
         {
-            if (!saveWarning) MessageBox.Show("Ошибка сохранения: " + ex.Message);
-            saveWarning = true;
+            ShporaLog.Error("save.failed",ex);
+            if (!saveWarning) { saveWarning = true; MessageBox.Show("Ошибка сохранения: " + ex.Message); }
             return false;
         }
     }
@@ -574,6 +595,7 @@ public class Sheet : Form
         ResizeEnd += delegate { if(qr!=null){qr.Refresh();Invalidate(true);Update();} };
         FormClosing += delegate(object sender, FormClosingEventArgs e)
         {
+            ShporaLog.Write("sheet.closing kind="+ShporaLog.Kind(data)+" reason="+e.CloseReason);
             if (doom != null) doom.BeforeSheetClose();
             RememberBounds(); if (calculator == null && picker == null && doom == null && checklist == null && qr == null && imageOptimizer == null && pressPane == null) data.Text = editor.Text;
             if (e.CloseReason == CloseReason.UserClosing && !manager.IsUpdating && !manager.IsExiting)
@@ -734,6 +756,7 @@ public class Sheet : Form
             manager.ShowUpdates(this);
         });
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Открыть журнал", null, delegate { ShporaLog.Open(); });
         menu.Items.Add("Закрыть листок", null, delegate { Close(); });
         menu.Show(button, new Point(button.Width, button.Height), ToolStripDropDownDirection.BelowLeft);
     }
@@ -2355,6 +2378,7 @@ public class UpdateDialog : Form
                 manager.BackupForUpdate();
                 UpdateAgent.Launch(target, installed, result[0], result[1]);
                 manager.IsUpdating = true;
+                ShporaLog.Write("update.install.exit");
                 message.Text = "Заметки сохранены. Устанавливаем обновление…";
                 Application.Exit();
             }
@@ -2617,17 +2641,40 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
-        QrLibrary.InstallResolver();
-        if (args.Length == 1 && args[0] == "--self-test") return SelfTest();
-        if (args.Length == 6 && args[0] == "--apply-update") return UpdateAgent.Run(args);
-        bool first;
-        using (Mutex mutex = new Mutex(true, @"Local\ShporaNotes", out first))
+        bool selfTest=args.Length==1 && args[0]=="--self-test";
+        bool uiTest=args.Length==1 && args[0]=="--ui-test";
+        bool updater=args.Length==6 && args[0]=="--apply-update";
+        if(selfTest||uiTest) ShporaLog.UseTestFolder(Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"..","build","test-logs")));
+        AppDomain.CurrentDomain.UnhandledException += delegate(object sender,UnhandledExceptionEventArgs e)
         {
-            if (!first) { MessageBox.Show("Шпора уже запущена."); return 0; }
+            ShporaLog.Error("fatal.unhandled terminating="+e.IsTerminating,e.ExceptionObject as Exception);
+        };
+        AppDomain.CurrentDomain.ProcessExit += delegate { ShporaLog.Write("process.exit"); };
+        try
+        {
+            ShporaLog.Write("process.start version="+UpdateDialog.CurrentVersion+" mode="+(selfTest?"self-test":uiTest?"ui-test":updater?"updater":"normal"));
+            QrLibrary.InstallResolver();
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+            if(selfTest) { int code=SelfTest(); ShporaLog.Write("self-test.exit code="+code); return code; }
+            if(updater) { int code=UpdateAgent.Run(args); ShporaLog.Write("updater.exit code="+code); return code; }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new SheetManager());
+            if(uiTest) return UiRegression.Run();
+            bool first;
+            using (Mutex mutex = new Mutex(true, @"Local\ShporaNotes", out first))
+            {
+                if (!first) { ShporaLog.Write("process.duplicate"); MessageBox.Show("Шпора уже запущена."); return 0; }
+                Application.Run(new SheetManager());
+            }
+            ShporaLog.Write("process.normal_exit");
+            return 0;
         }
-        return 0;
+        catch(Exception ex)
+        {
+            ShporaLog.Error("fatal.main",ex);
+            if(!selfTest&&!uiTest)
+                MessageBox.Show("Шпора завершилась из-за ошибки. Подробности в журнале:\r\n"+ShporaLog.FilePath,"Шпора",MessageBoxButtons.OK,MessageBoxIcon.Error);
+            return 1;
+        }
     }
 }
