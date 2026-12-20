@@ -98,7 +98,7 @@ sealed class QrDesign
             {
                 int px=start+x*step,py=start+y*step;
                 if(Dot(x,y))
-                {g.SmoothingMode=SmoothingMode.AntiAlias;g.FillEllipse(fore,px+step*.055f,py+step*.055f,step*.89f,step*.89f);}
+                {g.SmoothingMode=SmoothingMode.AntiAlias;g.FillEllipse(fore,px+step*.015f,py+step*.015f,step*.97f,step*.97f);}
                 else {g.SmoothingMode=SmoothingMode.None;g.FillRectangle(fore,px,py,step,step);}
             }
             using(Bitmap logo=LoadLogo())if(logo!=null)
@@ -127,7 +127,7 @@ sealed class QrDesign
         for(int y=0;y<Modules;y++)for(int x=0;x<Modules;x++)if(matrix[x,y])
         {
             double px=start+x,py=start+y;
-            if(Dot(x,y))sb.Append("<circle cx=\"").Append(Num(px+.5)).Append("\" cy=\"").Append(Num(py+.5)).Append("\" r=\"0.445\"/>\n");
+            if(Dot(x,y))sb.Append("<circle cx=\"").Append(Num(px+.5)).Append("\" cy=\"").Append(Num(py+.5)).Append("\" r=\"0.485\"/>\n");
             else sb.Append("<rect x=\"").Append(Num(px)).Append("\" y=\"").Append(Num(py)).Append("\" width=\"1\" height=\"1\"/>\n");
         }
         sb.Append("</g>\n");
@@ -143,7 +143,7 @@ sealed class QrDesign
     {
         using(Bitmap solid=new Bitmap(image.Width,image.Height,PixelFormat.Format24bppRgb))
         {
-            using(Graphics g=Graphics.FromImage(solid)){g.Clear(Color.White);g.DrawImageUnscaled(image,0,0);}
+            using(Graphics g=Graphics.FromImage(solid)){g.Clear(Color.White);g.InterpolationMode=InterpolationMode.NearestNeighbor;g.DrawImage(image,new Rectangle(0,0,image.Width,image.Height),0,0,image.Width,image.Height,GraphicsUnit.Pixel);}
             var reader=new ZXing.BarcodeReader();
             reader.Options.TryHarder=true;
             reader.Options.PossibleFormats=new List<ZXing.BarcodeFormat>{ZXing.BarcodeFormat.QR_CODE};
@@ -153,32 +153,38 @@ sealed class QrDesign
     }
     public static bool SelfTest()
     {
+        string stage="initial";
         try
         {
             var d=new SheetData{IsQr=true,QrText="https://aidaprint.ru/ — печать, QR 2026"};
             foreach(bool round in new bool[]{false,true})
             foreach(bool transparent in new bool[]{false,true})
             {
+                stage="round="+round+", transparent="+transparent;
                 d.QrRound=round;d.QrTransparent=transparent;
                 QrDesign design=new QrDesign(d);
-                using(Bitmap b=design.Render(600))if(!Verify(b,d.QrText))return false;
+                using(Bitmap b=design.Render(600))if(!Verify(b,d.QrText))throw new InvalidOperationException("QR did not decode at "+stage);
                 string svg=design.Svg(1200);
                 System.Xml.XmlDocument xml=new System.Xml.XmlDocument();xml.LoadXml(svg);
-                if(xml.DocumentElement.LocalName!="svg")return false;
-                if(round&&!svg.Contains("<circle"))return false;
+                if(xml.DocumentElement.LocalName!="svg")throw new InvalidOperationException("SVG root");
+                if(round&&!svg.Contains("<circle"))throw new InvalidOperationException("No circular modules");
             }
-            d.QrRound=false;d.QrTransparent=false;
+            stage="logo";d.QrRound=false;d.QrTransparent=false;
             using(Bitmap icon=new Bitmap(24,24))using(MemoryStream ms=new MemoryStream())
             {
                 using(Graphics g=Graphics.FromImage(icon)){g.Clear(Color.White);g.FillEllipse(Brushes.DarkGreen,2,2,20,20);}
                 icon.Save(ms,ImageFormat.Png);d.QrLogo=Convert.ToBase64String(ms.ToArray());
             }
             QrDesign logoDesign=new QrDesign(d);
-            using(Bitmap b=logoDesign.Render(600))if(!Verify(b,d.QrText))return false;
-            if(!logoDesign.Svg(1200).Contains("data:image/png;base64,"))return false;
+            using(Bitmap b=logoDesign.Render(600))if(!Verify(b,d.QrText))throw new InvalidOperationException("QR did not decode at logo");
+            if(!logoDesign.Svg(1200).Contains("data:image/png;base64,"))throw new InvalidOperationException("Logo missing in SVG");
             return true;
         }
-        catch{return false;}
+        catch(Exception ex)
+        {
+            try{File.WriteAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"qr-test.log"),stage+"\r\n"+ex.ToString());}catch{}
+            return false;
+        }
     }
 }
 

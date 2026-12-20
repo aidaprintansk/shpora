@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 Set-Location $PSScriptRoot
 $version = (Get-Content VERSION -Raw).Trim()
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
@@ -61,7 +62,7 @@ if (!(Test-Path $csc)) { throw 'Microsoft .NET Framework compiler not found' }
 & $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 /win32icon:build\shpora.ico /out:dist\Shpora-Portable.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Xml.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll "/resource:build\doom-engine.zip,Shpora.Doom.Engine.zip" "/resource:build\doom-data.zip,Shpora.Doom.Data.zip" "/resource:build\doom-source.zip,Shpora.Doom.Source.zip" "/resource:THIRD-PARTY-NOTICES.txt,Shpora.Doom.Notices.txt" /reference:build\zxing.dll "/resource:build\zxing.dll,Shpora.Qr.ZXing.dll" "/resource:build\zxing-license.txt,Shpora.Qr.License" src\Shpora.cs src\QrPane.cs build\Version.cs
 if ($LASTEXITCODE -ne 0) { throw 'Compilation failed' }
 $test = Start-Process -FilePath (Join-Path $PWD 'dist\Shpora-Portable.exe') -ArgumentList '--self-test' -Wait -PassThru
-if ($test.ExitCode -ne 0) { throw "Self-test failed: $($test.ExitCode)" }
+if ($test.ExitCode -ne 0) { if (Test-Path dist\qr-test.log) { Get-Content dist\qr-test.log }; throw "Self-test failed: $($test.ExitCode)" }
 $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
 if (!(Test-Path $iscc)) { $iscc = (Get-Command ISCC.exe -ErrorAction Stop).Source }
 & $iscc "/DAppVersion=$version" installer\Shpora.iss
