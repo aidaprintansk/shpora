@@ -370,7 +370,9 @@ sealed class ImageFileCard : Control
     int Row{get{return Math.Max(Font.Height+4,20);}}
     int VisibleRows{get{return Math.Max(1,(Height-35)/Row);}}
     public void SetRows(List<string> rows,List<string> stats){Rows=rows;Stats=stats;Details=new List<string>(rows);offset=0;SelectedIndex=rows.Count==0?-1:0;Invalidate();}
-    public void SetStat(int i,string value,string detail){if(i<0||i>=Stats.Count)return;Stats[i]=value;Details[i]=detail;Invalidate();if(i==selected&&SelectionChanged!=null)SelectionChanged();}
+    public void SetStat(int i,string value,string detail){if(i<0||i>=Stats.Count)return;Stats[i]=value;Details[i]=detail;Invalidate();}
+    public int RowAt(Point p){if(p.Y<30||p.X>Width-14)return -1;int i=offset+(p.Y-30)/Row;return i>=0&&i<Rows.Count?i:-1;}
+    public void RemoveRow(int i){if(i<0||i>=Rows.Count)return;Rows.RemoveAt(i);Stats.RemoveAt(i);Details.RemoveAt(i);offset=Math.Max(0,Math.Min(offset,Math.Max(0,Rows.Count-VisibleRows)));SelectedIndex=Rows.Count==0?-1:Math.Min(i,Rows.Count-1);Invalidate();Update();}
     protected override void OnMouseWheel(MouseEventArgs e){base.OnMouseWheel(e);offset=Math.Max(0,Math.Min(Math.Max(0,Rows.Count-VisibleRows),offset-Math.Sign(e.Delta)*3));Invalidate();}
     protected override void OnMouseDown(MouseEventArgs e)
     {
@@ -461,6 +463,7 @@ public sealed class ImageOptimizerPane : Panel
     readonly SheetData data; readonly Action save;
     readonly List<string> files=new List<string>();
     readonly List<ImageOptimizerEngine.Result> results=new List<ImageOptimizerEngine.Result>();
+    readonly List<ImageOptimizerEngine.Result> previewResults=new List<ImageOptimizerEngine.Result>();
     readonly ImageFileCard card=new ImageFileCard();
     readonly ImageCompressionSlider compression=new ImageCompressionSlider();
     readonly ImageOption[] formats=new ImageOption[5];
@@ -499,7 +502,11 @@ public sealed class ImageOptimizerPane : Panel
         overwrite.CheckedChanged+=delegate{SettingsChanged();};path.TextChanged+=delegate{SettingsChanged();};
         browse.Click+=delegate{ChooseDirectory();};start.Click+=delegate{ProcessFiles();};
         card.AddRequested+=Choose;card.ClearRequested+=delegate{files.Clear();results.Clear();RefreshFiles();};card.RemoveRequested+=RemoveSelected;
-        card.SelectionChanged+=delegate{int i=card.SelectedIndex;if(i>=0&&i<card.Rows.Count)hint.SetToolTip(card,card.Rows[i]+"\n"+(i<card.Stats.Count?card.Stats[i]:"")+"\n"+(i<card.Details.Count?card.Details[i]:"")+"\nКорзина / Delete — убрать выбранный; + — добавить; × — очистить");};
+        card.SelectionChanged+=delegate{hint.Hide(card);};
+        int hoverRow=-2;
+        card.MouseMove+=delegate(object sender,MouseEventArgs e){int i=card.RowAt(e.Location);if(i==hoverRow)return;hoverRow=i;hint.Hide(card);hint.SetToolTip(card,i>=0&&i<card.Rows.Count?card.Rows[i]+"\n"+card.Stats[i]+"\n"+card.Details[i]:"");};
+        card.MouseLeave+=delegate{hoverRow=-2;hint.Hide(card);hint.SetToolTip(card,"");};
+        card.MouseDown+=delegate{hint.Hide(card);};
         foreach(Control c in new Control[]{this,card}){c.AllowDrop=true;c.DragEnter+=delegate(object sender,DragEventArgs e){e.Effect=!busy&&e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;};c.DragDrop+=delegate(object sender,DragEventArgs e){if(!busy&&e.Data.GetDataPresent(DataFormats.FileDrop))AddFiles((string[])e.Data.GetData(DataFormats.FileDrop));};}
         hint.SetToolTip(overwrite,"Только в папке исходника. При смене формата сохраняется файл с новым расширением без суффикса, затем удаляется старый. Совпадающий файл не заменяется. Требуется подтверждение.");hint.SetToolTip(compression,"0 — без потерь; 10 — минимальное; 40 — среднее; 65 — сильное; 85 — экстремальное. PNG остаётся без потерь.");
         hint.SetToolTip(strip,"Удаляет EXIF, XMP, IPTC и комментарии: GPS, данные камеры и другие служебные сведения. Обычно экономия небольшая; ICC-профиль сохраняется.\nДля архива оригиналов лучше не включать.");
@@ -578,8 +585,16 @@ public sealed class ImageOptimizerPane : Panel
         if(busy)return;
         int index=card.SelectedIndex;if(index<0||index>=files.Count)return;
         // Only the in-memory queue is edited. Never delete or rename the original.
-        files.RemoveAt(index);results.Clear();RefreshFiles();
-        if(files.Count>0)card.SelectedIndex=Math.Min(index,files.Count-1);
+        CancelMeasure();int oldCount=files.Count;
+        bool haveSaved=results.Count==oldCount,havePreview=previewResults.Count==oldCount;
+        files.RemoveAt(index);if(haveSaved)results.RemoveAt(index);else results.Clear();
+        if(havePreview)previewResults.RemoveAt(index);else previewResults.Clear();
+        card.RemoveRow(index);UpdateButtons();
+        if(files.Count==0){status.Text="";return;}
+        if(haveSaved){ShowTotals(results);return;}
+        if(!havePreview){for(int i=0;i<files.Count;i++)previewResults.Add(null);}
+        bool pending=false;foreach(var r in previewResults)if(r==null){pending=true;break;}
+        if(pending){status.Text="Расчёт…";measureTimer.Start();}else ShowTotals(previewResults);
     }
     void RefreshFiles()
     {
@@ -600,9 +615,9 @@ public sealed class ImageOptimizerPane : Panel
     }
     void ScheduleMeasure()
     {
-        CancelMeasure();
+        CancelMeasure();previewResults.Clear();
         if(busy||files.Count==0)return;
-        results.Clear();
+        results.Clear();for(int i=0;i<files.Count;i++)previewResults.Add(null);
         for(int i=0;i<files.Count&&i<card.Rows.Count;i++)card.SetStat(i,PendingStat(files[i]),"Ожидание расчёта");
         status.Text="Расчёт…";measureTimer.Start();
     }
@@ -612,13 +627,14 @@ public sealed class ImageOptimizerPane : Panel
         if(measureWorker!=null){measureTimer.Start();return;}
         string[] input=files.ToArray();int gen=measureGeneration,m=data.ImageMode,f=data.ImageFormat,q=data.ImageQuality,n=data.ImageMaxSide;bool remove=strip.Checked;
         BackgroundWorker worker=new BackgroundWorker{WorkerReportsProgress=true,WorkerSupportsCancellation=true};measureWorker=worker;
-        ImageOptimizerEngine.Result[] values=new ImageOptimizerEngine.Result[input.Length];
+        ImageOptimizerEngine.Result[] values=previewResults.Count==input.Length?previewResults.ToArray():new ImageOptimizerEngine.Result[input.Length];
         worker.DoWork+=delegate(object sender,DoWorkEventArgs e)
         {
             try{
                 using(ImageOptimizerEngine engine=new ImageOptimizerEngine(()=>worker.CancellationPending))
                 for(int i=0;i<input.Length;i++){
                     if(worker.CancellationPending){e.Cancel=true;return;}
+                    if(values[i]!=null)continue;
                     ImageOptimizerEngine.Result r;
                     try{r=engine.Optimize(input[i],null,m,f,q,n,remove,false,true);}
                     catch(OperationCanceledException){e.Cancel=true;return;}
@@ -631,7 +647,7 @@ public sealed class ImageOptimizerPane : Panel
         worker.ProgressChanged+=delegate(object sender,ProgressChangedEventArgs e)
         {
             if(IsDisposed||busy||gen!=measureGeneration)return;
-            int i=e.ProgressPercentage;var r=(ImageOptimizerEngine.Result)e.UserState;values[i]=r;
+            int i=e.ProgressPercentage;var r=(ImageOptimizerEngine.Result)e.UserState;values[i]=r;if(i<previewResults.Count)previewResults[i]=r;
             card.SetStat(i,ResultStat(r,input[i]),r.Message);
             status.Text="Расчёт "+(i+1)+" / "+input.Length;
         };
@@ -640,11 +656,15 @@ public sealed class ImageOptimizerPane : Panel
             if(measureWorker==worker)measureWorker=null;worker.Dispose();
             if(IsDisposed||busy||gen!=measureGeneration||e.Cancelled)return;
             if(e.Error!=null){status.Text="Не удалось рассчитать: "+e.Error.Message;return;}
-            long before=0,after=0;int errors=0;
-            foreach(var r in values){if(r==null||r.Before<=0){errors++;continue;}before+=r.Before;after+=r.After;}
-            status.Text=(before>0?ImageOptimizerEngine.StatsText(before,after):"Нет результата")+(errors>0?" · ошибок: "+errors:"");
+            ShowTotals(values);
         };
         worker.RunWorkerAsync();
+    }
+    void ShowTotals(IEnumerable<ImageOptimizerEngine.Result> values)
+    {
+        long before=0,after=0;int errors=0;
+        foreach(var r in values){if(r==null||r.Before<=0){errors++;continue;}before+=r.Before;after+=r.After;}
+        status.Text=(before>0?ImageOptimizerEngine.StatsText(before,after):"Нет результата")+(errors>0?" · ошибок: "+errors:"");
     }
     public void ChangeMaxSide()
     {
@@ -663,7 +683,7 @@ public sealed class ImageOptimizerPane : Panel
         if(!sourceDir){try{folder=Path.GetFullPath(path.Text.Trim().Trim('"'));if(!Directory.Exists(folder))throw new IOException();}catch{MessageBox.Show(FindForm(),"Вставьте путь к существующей папке или выберите её.","Сохранение");path.Focus();return;}}
         if(replace&&MessageBox.Show(FindForm(),"Заменить исходные файлы ("+files.Count+")? При смене формата исходник будет удалён только после проверки нового файла с прежним именем и новым расширением. Если такой файл уже существует, исходник сохранится. Потери качества необратимы.","Перезапись исходников",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
         string[] input=files.ToArray();int m=data.ImageMode,f=data.ImageFormat,q=data.ImageQuality,n=data.ImageMaxSide;bool remove=strip.Checked;
-        CancelMeasure();results.Clear();for(int i=0;i<input.Length;i++)results.Add(null);
+        CancelMeasure();previewResults.Clear();results.Clear();for(int i=0;i<input.Length;i++)results.Add(null);
         busy=true;UpdateButtons();status.Text="Подготовка…";
         BackgroundWorker worker=new BackgroundWorker{WorkerReportsProgress=true};
         worker.DoWork+=delegate{
@@ -703,8 +723,9 @@ public sealed class ImageOptimizerPane : Panel
             string first=Path.GetTempFileName(),second=Path.GetTempFileName();
             try{
                 File.WriteAllText(second,"original");p.files.Add(first);p.files.Add(second);p.RefreshFiles();p.card.SelectedIndex=1;
+                p.previewResults[0]=new ImageOptimizerEngine.Result{Source=first,Before=100,After=50};p.previewResults[1]=new ImageOptimizerEngine.Result{Source=second,Before=200,After=100};p.card.SetStat(0,"retained","test");
                 p.RemoveSelected();
-                if(p.files.Count!=1||p.files[0]!=first||p.card.Rows.Count!=1||p.card.Stats.Count!=1||p.card.SelectedIndex!=0||File.ReadAllText(second)!="original")return false;
+                if(p.files.Count!=1||p.files[0]!=first||p.card.Rows.Count!=1||p.card.Stats.Count!=1||p.card.SelectedIndex!=0||p.card.Stats[0]!="retained"||p.previewResults.Count!=1||p.previewResults[0].After!=50||p.measureTimer.Enabled||File.ReadAllText(second)!="original")return false;
                 p.RemoveSelected();if(p.files.Count!=0||p.card.Rows.Count!=0||p.card.SelectedIndex!=-1||!File.Exists(first))return false;
             }finally{File.Delete(first);File.Delete(second);}
         }
