@@ -44,7 +44,8 @@ public class SheetData
     public bool IsChecklist = false;
     public bool IsQr = false;
     public string QrText = "";
-    public bool QrRound = false, QrTransparent = false;
+    public bool QrRound = false, QrTransparent = false, QrWideMargin = false;
+    public int QrDotMode = -1; // -1 preserves the previous shape-specific default
     public int QrInk = unchecked((int)0xFF000000), QrPaper = unchecked((int)0xFFFFFFFF), QrPixels = 1200;
     public string QrLogo = "";
     public int QrLogoPercent = 14;
@@ -487,6 +488,7 @@ public class Sheet : Form
     public Sheet(SheetManager m, SheetData d)
     {
         manager = m; data = d;
+        if(d.IsQr)SetStyle(ControlStyles.ResizeRedraw|ControlStyles.OptimizedDoubleBuffer|ControlStyles.AllPaintingInWmPaint,true);
         Text = d.IsQr ? "Шпора — QR" : d.IsChecklist ? "Шпора — " + (String.IsNullOrWhiteSpace(d.ChecklistTitle) ? "Чек-лист" : d.ChecklistTitle) : d.IsDoom ? "Шпора — DOOM" : (d.IsPicker ? "Шпора — Picker" : (d.IsCalculator ? "Шпора — калькулятор" : "Шпора"));
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
@@ -543,6 +545,7 @@ public class Sheet : Form
         };
         Move += delegate { RememberBounds(); };
         Resize += delegate { if (WindowState == FormWindowState.Normal) RepositionControls(); RememberBounds(); };
+        ResizeEnd += delegate { if(qr!=null){qr.Refresh();Invalidate(true);Update();} };
         FormClosing += delegate(object sender, FormClosingEventArgs e)
         {
             if (doom != null) doom.BeforeSheetClose();
@@ -650,7 +653,13 @@ public class Sheet : Form
             if (doom.IsRunning) menu.Items.Add("Завершить игру", null, delegate { doom.CloseGame(); });
             else menu.Items.Add("Файлы игры...", null, delegate { doom.ToggleSettings(); });
         }
-        if (qr != null) menu.Items.Add("Лицензия ZXing.Net", null, delegate { qr.ShowLicense(); });
+        if (qr != null)
+        {
+            ToolStripMenuItem quiet=new ToolStripMenuItem("Стандартное поле QR (4 модуля)");
+            quiet.Checked=data.QrWideMargin;quiet.Enabled=data.QrRound;
+            quiet.Click+=delegate{qr.ToggleWideMargin();};menu.Items.Add(quiet);
+            menu.Items.Add("Лицензия ZXing.Net", null, delegate { qr.ShowLicense(); });
+        }
         if (doom == null) menu.Items.Add(qr != null ? "Копировать QR" : checklist != null ? "Копировать список" : picker != null ? "Копировать HEX" : (calculator == null ? "Копировать весь текст" : "Копировать результат"), null, delegate { CopyText(false); });
         menu.Items.Add("Добавить листок", null, delegate { manager.NewSheet(data); });
         ToolStripMenuItem programs = new ToolStripMenuItem("Программы");
@@ -784,7 +793,7 @@ sealed class PickerRoundButton : Button
     {
         this.outline = outline;
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
-                 ControlStyles.OptimizedDoubleBuffer, true);
+                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
     }
     public static GraphicsPath Shape(Rectangle r, int radius)
     {
@@ -2542,7 +2551,7 @@ static class Program
         if(!firstList.MoveChecklistTask(t2,-1)||firstList.MoveChecklistTask(t2,-1)||secondList.ChecklistTasks.Count!=1)return 15;
         if(!ChecklistPane.VerifyLayout(firstList))return 16;
         source.Add(firstList);source.Add(secondList);
-        source.Add(new SheetData { IsQr=true, QrText="https://aidaprint.ru/", QrRound=true, QrTransparent=true, QrPixels=2400, QrInk=Color.DarkGreen.ToArgb(), QrVCard=true, QrLogoPercent=19, QrContactData=new QrContact{First="Никита",Last="Паздников",Phone="+79990000000"} });
+        source.Add(new SheetData { IsQr=true, QrText="https://aidaprint.ru/", QrRound=true, QrTransparent=true, QrPixels=2400, QrInk=Color.DarkGreen.ToArgb(), QrVCard=true, QrLogoPercent=19, QrWideMargin=true, QrDotMode=1, QrContactData=new QrContact{First="Никита",Last="Паздников",Phone="+79990000000"} });
         if (!QrDesign.SelfTest()) return 17;
         if (!DoomBundle.VerifyResources()) return 13;
         if (!DoomPane.VerifyLayout()) return 14;
@@ -2554,7 +2563,7 @@ static class Program
             SheetStorage.Write(stream, source);
             stream.Position = 0;
             List<SheetData> result = (List<SheetData>)serializer.Deserialize(stream);
-            return result.Count == 7 && result[6].IsQr && result[6].QrText=="https://aidaprint.ru/" && result[6].QrRound && result[6].QrTransparent && result[6].QrPixels==2400 && result[6].QrInk==Color.DarkGreen.ToArgb() && result[6].QrVCard && result[6].QrLogoPercent==19 && result[6].QrContactData.First=="Никита" && result[6].QrContactData.Phone=="+79990000000" && result[4].IsChecklist && result[4].ChecklistTitle=="Заказы" &&
+            return result.Count == 7 && result[6].IsQr && result[6].QrText=="https://aidaprint.ru/" && result[6].QrRound && result[6].QrTransparent && result[6].QrPixels==2400 && result[6].QrInk==Color.DarkGreen.ToArgb() && result[6].QrVCard && result[6].QrLogoPercent==19 && result[6].QrWideMargin && result[6].QrDotMode==1 && result[6].QrContactData.First=="Никита" && result[6].QrContactData.Phone=="+79990000000" && result[4].IsChecklist && result[4].ChecklistTitle=="Заказы" &&
                 result[4].ChecklistTasks.Count==2 && result[4].ChecklistTasks[0].Text=="Печать" && !result[4].ChecklistTasks[0].Done &&
                 result[4].ChecklistTasks[1].Text=="Макет" && result[4].ChecklistTasks[1].Done &&
                 result[5].IsChecklist && result[5].ChecklistTitle=="Дом" && result[5].ChecklistTasks.Count==1 &&
