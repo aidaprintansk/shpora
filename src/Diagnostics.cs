@@ -150,6 +150,7 @@ internal static class UiRegression
                             f.Size=new Size(376,520);
                             f.Invalidate(true);
                             f.Update();
+                            ((Sheet)f).CapturePressPreviews(Path.Combine(screenshots,"press"));
                         }
                 }
                 if(tick==8) note.ShowMenuPage("main");
@@ -226,7 +227,7 @@ internal static class UiRegression
         if(!log.Contains("ui-test.update.reader") || !log.Contains("update.check.failed") ||
            !log.Contains("save.ok") || !log.Contains("sheet.open kind=press") ||
            !log.Contains("ui-test.idle ticks=22 press.visible=True") ||
-           !log.Contains("ui-test.end code=0") || !log.Contains("ui-test.menu.pass")) failed=4;
+           !log.Contains("ui-test.end code=0") || !log.Contains("ui-test.menu.pass") || !log.Contains("ui-test.press.tabs.pass")) failed=4;
         if(log.Contains("test note")) failed=5;
         if(failed==0)
         {
@@ -235,7 +236,7 @@ internal static class UiRegression
                 var serializer=new System.Xml.Serialization.XmlSerializer(typeof(List<SheetData>));
                 var restored=(List<SheetData>)serializer.Deserialize(f);
                 if(restored.Count!=2 || restored[0].Text!="test note" || !restored[1].IsPress ||
-                   string.IsNullOrEmpty(restored[1].PressValues)) failed=6;
+                   string.IsNullOrEmpty(restored[1].PressValues) || string.IsNullOrEmpty(restored[1].PressToolsValues)) failed=6;
             }
         }
         // Verify bounded rotation without generating thousands of entries.

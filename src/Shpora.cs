@@ -44,7 +44,7 @@ public class SheetData
     public bool IsChecklist = false;
     public bool IsQr = false;
     public bool IsPress = false;
-    public string PressValues;
+    public string PressValues, PressToolsValues;
     public bool IsImageOptimizer = false;
     public int ImageMode = 0, ImageFormat = 0, ImageQuality = 90, ImageMaxSide = 0;
     public bool ImageStrip = false;
@@ -339,7 +339,7 @@ public class SheetManager : ApplicationContext
         d.IsQr = qr;
         d.IsImageOptimizer = image;
         d.IsPress = press;
-        if (press) { d.W = 444; d.H = 608; d.RoundedCorners = true; }
+        if (press) { d.W = 400; d.H = 520; d.RoundedCorners = true; }
         if(image){d.W=430;d.H=495;d.RoundedCorners=true;}
         if (doom && parent != null && parent.IsDoom) { d.DoomExecutable = parent.DoomExecutable; d.DoomWad = parent.DoomWad; }
         if (calculator) { d.W = Math.Max(240, d.W); d.H = Math.Max(285, d.H); }
@@ -538,7 +538,7 @@ public class Sheet : Form
         StartPosition = FormStartPosition.Manual;
         TopMost = true;
         ShowInTaskbar = true;
-        MinimumSize = d.IsPress ? new Size(376,520) : d.IsImageOptimizer ? new Size(365,400) : d.IsQr ? new Size(310, 420) : d.IsChecklist ? new Size(240, 190) : d.IsDoom ? new Size(280, 210) : (d.IsPicker ? new Size(160, 82) : (d.IsCalculator ? new Size(210, 250) : new Size(130, 85)));
+        MinimumSize = d.IsPress ? new Size(376,350) : d.IsImageOptimizer ? new Size(365,400) : d.IsQr ? new Size(310, 420) : d.IsChecklist ? new Size(240, 190) : d.IsDoom ? new Size(280, 210) : (d.IsPicker ? new Size(160, 82) : (d.IsCalculator ? new Size(210, 250) : new Size(130, 85)));
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Bounds = new Rectangle(d.X, d.Y, Math.Max(MinimumSize.Width, d.W), Math.Max(MinimumSize.Height, d.H));
         bool visible = false;
@@ -613,6 +613,11 @@ public class Sheet : Form
             manager.Closed(data);
         };
         Shown += delegate { if (pressPane != null) pressPane.FocusInput(); else if (imageOptimizer != null) imageOptimizer.FocusInput(); else if (qr != null) qr.FocusInput(); else if (checklist != null) checklist.FocusInput(); else if (doom != null) doom.Focus(); else if (picker != null) picker.Focus(); else if (calculator != null) calculator.FocusInput(); else editor.Focus(); };
+    }
+    internal void CapturePressPreviews(string directory)
+    {
+        if(pressPane==null)throw new InvalidOperationException("Not a press tool");
+        pressPane.CapturePreviews(directory);
     }
     void RepositionControls()
     {

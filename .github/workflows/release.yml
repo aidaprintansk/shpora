@@ -2,7 +2,7 @@ name: Build and release Shpora
 
 on:
   push:
-    branches: [main, ui/modern-menu-1.6.2]
+    branches: [main, ui/modern-menu-1.6.2, ui/press-tools-1.6.3]
   workflow_dispatch:
 
 permissions:
@@ -33,6 +33,13 @@ jobs:
         with:
           name: shpora-menu-previews
           path: build/menu-previews/*.png
+          if-no-files-found: error
+      - name: Press tool previews
+        if: github.ref == 'refs/heads/ui/press-tools-1.6.3'
+        uses: actions/upload-artifact@v4
+        with:
+          name: shpora-press-previews
+          path: build/menu-previews/press/*.png
           if-no-files-found: error
       - name: Publish new version
         if: github.ref == 'refs/heads/main'
