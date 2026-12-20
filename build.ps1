@@ -44,13 +44,24 @@ Get-PinnedBundle 'https://github.com/chocolate-doom/chocolate-doom/releases/down
 Get-PinnedBundle 'https://github.com/freedoom/freedoom/releases/download/v0.13.0/freedoom-0.13.0.zip' 'build\doom-data.zip' '3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59'
 Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/chocolate-doom/chocolate-doom/archive/refs/tags/chocolate-doom-3.1.1.zip' -OutFile 'build\doom-source.zip'
 
+
+Get-PinnedBundle 'https://github.com/micjahn/ZXing.Net/releases/download/v0.16.11.0/ZXing.Net.0.16.11.0.zip' 'build\zxing.zip' '260890da6c39815f41ea9d8ed5053dfb2bf37d0ba5f4cb9f6a013c0ae0056606'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$archive = [System.IO.Compression.ZipFile]::OpenRead((Join-Path $PWD 'build\zxing.zip'))
+try {
+    $entry = @($archive.Entries | Where-Object { $_.FullName -match '(?i)(^|[/\\])net4\.0[/\\]zxing\.dll$' })
+    if ($entry.Count -ne 1) { throw 'ZXing .NET Framework 4.0 assembly not found in release archive' }
+    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry[0],(Join-Path $PWD 'build\zxing.dll'),$true)
+} finally { $archive.Dispose() }
+Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/micjahn/ZXing.Net/v0.16.11.0/COPYING' -OutFile 'build\zxing-license.txt'
+
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (!(Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
 if (!(Test-Path $csc)) { throw 'Microsoft .NET Framework compiler not found' }
-& $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 /win32icon:build\shpora.ico /out:dist\Shpora-Portable.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Xml.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll "/resource:build\doom-engine.zip,Shpora.Doom.Engine.zip" "/resource:build\doom-data.zip,Shpora.Doom.Data.zip" "/resource:build\doom-source.zip,Shpora.Doom.Source.zip" "/resource:THIRD-PARTY-NOTICES.txt,Shpora.Doom.Notices.txt" src\Shpora.cs build\Version.cs
+& $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 /win32icon:build\shpora.ico /out:dist\Shpora-Portable.exe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Xml.dll /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll "/resource:build\doom-engine.zip,Shpora.Doom.Engine.zip" "/resource:build\doom-data.zip,Shpora.Doom.Data.zip" "/resource:build\doom-source.zip,Shpora.Doom.Source.zip" "/resource:THIRD-PARTY-NOTICES.txt,Shpora.Doom.Notices.txt" /reference:build\zxing.dll "/resource:build\zxing.dll,Shpora.Qr.ZXing.dll" "/resource:build\zxing-license.txt,Shpora.Qr.License" src\Shpora.cs src\QrPane.cs build\Version.cs
 if ($LASTEXITCODE -ne 0) { throw 'Compilation failed' }
 $test = Start-Process -FilePath (Join-Path $PWD 'dist\Shpora-Portable.exe') -ArgumentList '--self-test' -Wait -PassThru
-if ($test.ExitCode -ne 0) { throw 'Persistence self-test failed' }
+if ($test.ExitCode -ne 0) { throw "Self-test failed: $($test.ExitCode)" }
 $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
 if (!(Test-Path $iscc)) { $iscc = (Get-Command ISCC.exe -ErrorAction Stop).Source }
 & $iscc "/DAppVersion=$version" installer\Shpora.iss

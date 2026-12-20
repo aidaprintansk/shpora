@@ -1,0 +1,402 @@
+using System;
+using System.IO;
+using System.Text;
+using System.Globalization;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Windows.Forms;
+using System.Reflection;
+
+static class QrLibrary
+{
+    static Assembly loaded;
+    public static void InstallResolver()
+    {
+        AppDomain.CurrentDomain.AssemblyResolve += delegate(object sender, ResolveEventArgs e)
+        {
+            if(!String.Equals(new AssemblyName(e.Name).Name,"zxing",StringComparison.OrdinalIgnoreCase))return null;
+            if(loaded!=null)return loaded;
+            using(Stream input=typeof(QrLibrary).Assembly.GetManifestResourceStream("Shpora.Qr.ZXing.dll"))
+            {
+                if(input==null)return null;
+                using(MemoryStream output=new MemoryStream()){input.CopyTo(output);loaded=Assembly.Load(output.ToArray());return loaded;}
+            }
+        };
+    }
+}
+
+sealed class QrDesign
+{
+    readonly bool[,] matrix, protect;
+    readonly SheetData data;
+    public readonly int Modules, Units;
+    readonly Color ink, paper;
+    public QrDesign(SheetData d)
+    {
+        data=d;
+        if(String.IsNullOrEmpty(d.QrText))throw new ArgumentException("Введите текст или ссылку");
+        var hints=new Dictionary<ZXing.EncodeHintType,object>();
+        hints[ZXing.EncodeHintType.CHARACTER_SET]="UTF-8";
+        hints[ZXing.EncodeHintType.ERROR_CORRECTION]=ZXing.QrCode.Internal.ErrorCorrectionLevel.H;
+        hints[ZXing.EncodeHintType.MARGIN]=0;
+        var bits=new ZXing.QrCode.QRCodeWriter().encode(d.QrText,ZXing.BarcodeFormat.QR_CODE,0,0,hints);
+        Modules=bits.Width;
+        matrix=new bool[Modules,Modules];protect=new bool[Modules,Modules];
+        for(int y=0;y<Modules;y++)for(int x=0;x<Modules;x++)
+        {
+            matrix[x,y]=bits[x,y];
+            protect[x,y]=x==6||y==6||(x<9&&y<9)||(x>=Modules-8&&y<9)||(x<9&&y>=Modules-8);
+        }
+        // Keep alignment patterns square as well as finder and timing patterns.
+        for(int y=2;y<Modules-2;y++)for(int x=2;x<Modules-2;x++)
+        {
+            bool match=true;
+            for(int dy=-2;dy<=2&&match;dy++)for(int dx=-2;dx<=2;dx++)
+            {
+                int dist=Math.Max(Math.Abs(dx),Math.Abs(dy));
+                if(matrix[x+dx,y+dy]!=(dist==2||dist==0)){match=false;break;}
+            }
+            if(match)for(int dy=-2;dy<=2;dy++)for(int dx=-2;dx<=2;dx++)protect[x+dx,y+dy]=true;
+        }
+        Units=d.QrRound?(int)Math.Ceiling((Modules+8)*Math.Sqrt(2.0))+2:Modules+8;
+        ink=Color.FromArgb(d.QrInk);paper=Color.FromArgb(d.QrPaper);
+    }
+    static string Hex(Color c){return String.Format(CultureInfo.InvariantCulture,"#{0:X2}{1:X2}{2:X2}",c.R,c.G,c.B);}
+    static string Num(double n){return n.ToString("0.####",CultureInfo.InvariantCulture);}
+    bool Dot(int x,int y){return data.QrRound&&!protect[x,y];}
+    int LogoUnits {get{return Math.Max(3,Modules/7);}}
+    Bitmap LoadLogo()
+    {
+        if(String.IsNullOrEmpty(data.QrLogo))return null;
+        using(MemoryStream ms=new MemoryStream(Convert.FromBase64String(data.QrLogo)))
+        using(Image image=Image.FromStream(ms))return new Bitmap(image);
+    }
+    static RectangleF LogoRect(float x,float y,float n,Image logo)
+    {
+        float scale=Math.Min(n/logo.Width,n/logo.Height);float w=logo.Width*scale,h=logo.Height*scale;
+        return new RectangleF(x+(n-w)/2,y+(n-h)/2,w,h);
+    }
+    public Bitmap Render(int pixels)
+    {
+        if(pixels<Units||pixels>8192)throw new ArgumentException("Неподходящий размер изображения");
+        int step=Math.Max(1,pixels/Units),start=(pixels-Modules*step)/2;
+        Bitmap image=new Bitmap(pixels,pixels,PixelFormat.Format32bppArgb);
+        image.SetResolution(300,300);
+        using(Graphics g=Graphics.FromImage(image))
+        using(SolidBrush fore=new SolidBrush(ink))
+        using(SolidBrush back=new SolidBrush(paper))
+        {
+            g.Clear(Color.Transparent);
+            if(!data.QrTransparent)
+            {
+                if(data.QrRound){g.SmoothingMode=SmoothingMode.AntiAlias;g.FillEllipse(back,0,0,pixels,pixels);}
+                else g.FillRectangle(back,0,0,pixels,pixels);
+            }
+            for(int y=0;y<Modules;y++)for(int x=0;x<Modules;x++)if(matrix[x,y])
+            {
+                int px=start+x*step,py=start+y*step;
+                if(Dot(x,y))
+                {g.SmoothingMode=SmoothingMode.AntiAlias;g.FillEllipse(fore,px+step*.055f,py+step*.055f,step*.89f,step*.89f);}
+                else {g.SmoothingMode=SmoothingMode.None;g.FillRectangle(fore,px,py,step,step);}
+            }
+            using(Bitmap logo=LoadLogo())if(logo!=null)
+            {
+                int n=LogoUnits*step, pos=(pixels-n)/2;
+                g.SmoothingMode=SmoothingMode.None;
+                using(SolidBrush baseColor=new SolidBrush(data.QrTransparent?Color.White:paper))
+                    g.FillRectangle(baseColor,pos-step,pos-step,n+2*step,n+2*step);
+                g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+                g.DrawImage(logo,LogoRect(pos,pos,n,logo));
+            }
+        }
+        return image;
+    }
+    public string Svg(int pixels)
+    {
+        double start=(Units-Modules)/2.0;
+        StringBuilder sb=new StringBuilder();
+        sb.Append("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"").Append(pixels).Append("\" height=\"").Append(pixels).Append("\" viewBox=\"0 0 ").Append(Units).Append(" ").Append(Units).Append("\">\n");
+        if(!data.QrTransparent)
+        {
+            if(data.QrRound)sb.Append("<circle cx=\"").Append(Num(Units/2.0)).Append("\" cy=\"").Append(Num(Units/2.0)).Append("\" r=\"").Append(Num(Units/2.0)).Append("\" fill=\"").Append(Hex(paper)).Append("\"/>\n");
+            else sb.Append("<rect width=\"100%\" height=\"100%\" fill=\"").Append(Hex(paper)).Append("\"/>\n");
+        }
+        sb.Append("<g fill=\"").Append(Hex(ink)).Append("\">\n");
+        for(int y=0;y<Modules;y++)for(int x=0;x<Modules;x++)if(matrix[x,y])
+        {
+            double px=start+x,py=start+y;
+            if(Dot(x,y))sb.Append("<circle cx=\"").Append(Num(px+.5)).Append("\" cy=\"").Append(Num(py+.5)).Append("\" r=\"0.445\"/>\n");
+            else sb.Append("<rect x=\"").Append(Num(px)).Append("\" y=\"").Append(Num(py)).Append("\" width=\"1\" height=\"1\"/>\n");
+        }
+        sb.Append("</g>\n");
+        using(Bitmap logo=LoadLogo())if(logo!=null)
+        {
+            double n=LogoUnits,pos=(Units-n)/2;
+            sb.Append("<rect x=\"").Append(Num(pos-1)).Append("\" y=\"").Append(Num(pos-1)).Append("\" width=\"").Append(Num(n+2)).Append("\" height=\"").Append(Num(n+2)).Append("\" fill=\"").Append(Hex(data.QrTransparent?Color.White:paper)).Append("\"/>\n");
+            sb.Append("<image x=\"").Append(Num(pos)).Append("\" y=\"").Append(Num(pos)).Append("\" width=\"").Append(Num(n)).Append("\" height=\"").Append(Num(n)).Append("\" preserveAspectRatio=\"xMidYMid meet\" xlink:href=\"data:image/png;base64,").Append(data.QrLogo).Append("\"/>\n");
+        }
+        return sb.Append("</svg>\n").ToString();
+    }
+    public static bool Verify(Bitmap image,string expected)
+    {
+        using(Bitmap solid=new Bitmap(image.Width,image.Height,PixelFormat.Format24bppRgb))
+        {
+            using(Graphics g=Graphics.FromImage(solid)){g.Clear(Color.White);g.DrawImageUnscaled(image,0,0);}
+            var reader=new ZXing.BarcodeReader();
+            reader.Options.TryHarder=true;
+            reader.Options.PossibleFormats=new List<ZXing.BarcodeFormat>{ZXing.BarcodeFormat.QR_CODE};
+            var result=reader.Decode(solid);
+            return result!=null&&String.Equals(result.Text,expected,StringComparison.Ordinal);
+        }
+    }
+    public static bool SelfTest()
+    {
+        try
+        {
+            var d=new SheetData{IsQr=true,QrText="https://aidaprint.ru/ — печать, QR 2026"};
+            foreach(bool round in new bool[]{false,true})
+            foreach(bool transparent in new bool[]{false,true})
+            {
+                d.QrRound=round;d.QrTransparent=transparent;
+                QrDesign design=new QrDesign(d);
+                using(Bitmap b=design.Render(600))if(!Verify(b,d.QrText))return false;
+                string svg=design.Svg(1200);
+                System.Xml.XmlDocument xml=new System.Xml.XmlDocument();xml.LoadXml(svg);
+                if(xml.DocumentElement.LocalName!="svg")return false;
+                if(round&&!svg.Contains("<circle"))return false;
+            }
+            d.QrRound=false;d.QrTransparent=false;
+            using(Bitmap icon=new Bitmap(24,24))using(MemoryStream ms=new MemoryStream())
+            {
+                using(Graphics g=Graphics.FromImage(icon)){g.Clear(Color.White);g.FillEllipse(Brushes.DarkGreen,2,2,20,20);}
+                icon.Save(ms,ImageFormat.Png);d.QrLogo=Convert.ToBase64String(ms.ToArray());
+            }
+            QrDesign logoDesign=new QrDesign(d);
+            using(Bitmap b=logoDesign.Render(600))if(!Verify(b,d.QrText))return false;
+            if(!logoDesign.Svg(1200).Contains("data:image/png;base64,"))return false;
+            return true;
+        }
+        catch{return false;}
+    }
+}
+
+sealed class QrPreview : Control
+{
+    Bitmap bitmap;
+    public QrPreview(){SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);}
+    public void SetImage(Bitmap b){if(bitmap!=null)bitmap.Dispose();bitmap=b;Invalidate();}
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.Clear(BackColor);
+        if(bitmap==null)return;
+        int n=Math.Min(Width,Height)-4;if(n<1)return;
+        Rectangle r=new Rectangle((Width-n)/2,(Height-n)/2,n,n);
+        using(SolidBrush white=new SolidBrush(Color.White))e.Graphics.FillRectangle(white,r);
+        using(SolidBrush gray=new SolidBrush(Color.FromArgb(229,229,229)))
+        {
+            int tile=8;
+            for(int y=r.Top;y<r.Bottom;y+=tile)for(int x=r.Left;x<r.Right;x+=tile)
+                if(((x-r.Left)/tile+(y-r.Top)/tile)%2==0)e.Graphics.FillRectangle(gray,x,y,Math.Min(tile,r.Right-x),Math.Min(tile,r.Bottom-y));
+        }
+        e.Graphics.InterpolationMode=InterpolationMode.NearestNeighbor;e.Graphics.PixelOffsetMode=PixelOffsetMode.Half;
+        e.Graphics.DrawImage(bitmap,r,0,0,bitmap.Width,bitmap.Height,GraphicsUnit.Pixel);
+    }
+    protected override void Dispose(bool disposing){if(disposing&&bitmap!=null){bitmap.Dispose();bitmap=null;}base.Dispose(disposing);}
+}
+
+public sealed class QrPane : Panel
+{
+    readonly SheetData data;
+    readonly Action changed;
+    readonly TextBox input=new TextBox(),size=new TextBox();
+    readonly Panel field=new Panel();
+    readonly QrPreview preview=new QrPreview();
+    readonly Button square=new PickerRoundButton(true), round=new PickerRoundButton(true),
+        fg=new PickerRoundButton(true),bg=new PickerRoundButton(true),trans=new PickerRoundButton(true),
+        logo=new PickerRoundButton(true),png=new PickerRoundButton(true),svg=new PickerRoundButton(true);
+    readonly Label status=new Label(),px=new Label();
+    readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
+    readonly ToolTip hint=new ToolTip();
+    Color ink,paper;
+    QrDesign design;
+    bool valid,loading;
+    public QrPane(SheetData d,Action save)
+    {
+        data=d;changed=save;loading=true;
+        input.Multiline=true;input.WordWrap=true;input.ScrollBars=ScrollBars.Vertical;input.BorderStyle=BorderStyle.None;
+        input.AccessibleName="Текст или ссылка";input.MaxLength=4096;input.Text=d.QrText??"";
+        size.BorderStyle=BorderStyle.None;size.TextAlign=HorizontalAlignment.Right;size.MaxLength=4;size.Text=Math.Max(128,Math.Min(8192,d.QrPixels)).ToString();
+        size.AccessibleName="Размер PNG в пикселях";px.Text="px";px.TextAlign=ContentAlignment.MiddleLeft;
+        field.Controls.Add(input);
+        field.Paint+=delegate(object sender,PaintEventArgs e)
+        {
+            if(field.Width<3||field.Height<3)return;e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+            using(GraphicsPath path=PickerRoundButton.Shape(new Rectangle(1,1,field.Width-2,field.Height-2),7))
+            using(Pen pen=new Pen(ink,1f))e.Graphics.DrawPath(pen,path);
+        };
+        square.Text="Квадрат";round.Text="Круг";fg.Text="Цвет кода";bg.Text="Фон";trans.Text="Прозрачный";logo.Text="Лого";
+        png.Text="PNG";svg.Text="SVG";status.AutoEllipsis=true;status.TextAlign=ContentAlignment.MiddleCenter;
+        foreach(Button b in new Button[]{square,round,fg,bg,trans,logo,png,svg})
+        {b.FlatStyle=FlatStyle.Flat;b.UseVisualStyleBackColor=false;b.Cursor=Cursors.Hand;}
+        Controls.AddRange(new Control[]{field,square,round,fg,bg,trans,logo,preview,status,size,px,png,svg});
+        hint.SetToolTip(input,"Текст или ссылка для QR-кода");
+        hint.SetToolTip(fg,"Цвет модулей QR-кода");hint.SetToolTip(bg,"Цвет фона");
+        hint.SetToolTip(trans,"Включить или отключить прозрачный фон");
+        hint.SetToolTip(logo,"Добавить логотип, правый щелчок — удалить");
+        hint.SetToolTip(size,"Размер PNG от 128 до 8192 пикселей (300 dpi)");
+        hint.SetToolTip(png,"Сохранить PNG");hint.SetToolTip(svg,"Сохранить векторный SVG");
+        input.TextChanged+=delegate{data.QrText=input.Text;Changed();};
+        size.TextChanged+=delegate{int p;if(Int32.TryParse(size.Text,out p)&&p>=128&&p<=8192){data.QrPixels=p;if(!loading)changed();}};
+        square.Click+=delegate{data.QrRound=false;Changed();};
+        round.Click+=delegate{data.QrRound=true;Changed();};
+        fg.Click+=delegate{Pick(false);};bg.Click+=delegate{Pick(true);};
+        trans.Click+=delegate{data.QrTransparent=!data.QrTransparent;Changed();};
+        logo.Click+=delegate{if(String.IsNullOrEmpty(data.QrLogo))ChooseLogo();else{data.QrLogo="";Changed();}};
+        logo.MouseUp+=delegate(object sender,MouseEventArgs e){if(e.Button==MouseButtons.Right){data.QrLogo="";Changed();}};
+        png.Click+=delegate{Export(false);};svg.Click+=delegate{Export(true);};
+        timer.Interval=250;timer.Tick+=delegate{timer.Stop();Generate();};
+        Resize+=delegate{Arrange();};
+        Disposed+=delegate{timer.Stop();timer.Dispose();hint.Dispose();};
+        loading=false;ApplyStyle(BackColor,ForeColor,Font);Generate();
+    }
+    int H{get{return Math.Max(26,TextRenderer.MeasureText("M",Font).Height+8);}}
+    public Size MinimumLeafSize{get{return new Size(Math.Max(310,TextRenderer.MeasureText("Прозрачный",Font).Width*2+42),Math.Max(400,H*8+155));}}
+    public void FocusInput(){input.Focus();input.SelectionStart=input.TextLength;}
+    static Color Mix(Color a,Color b){return Color.FromArgb((a.R*4+b.R)/5,(a.G*4+b.G)/5,(a.B*4+b.B)/5);}
+    public void ApplyStyle(Color background,Color foreground,Font font)
+    {
+        paper=background;ink=foreground;BackColor=paper;ForeColor=ink;Font=font;
+        foreach(Control c in Controls){c.BackColor=paper;c.ForeColor=ink;c.Font=font;}
+        input.BackColor=paper;input.ForeColor=ink;input.Font=font;
+        RefreshStyle();Arrange();
+    }
+    void RefreshStyle()
+    {
+        square.BackColor=data.QrRound?paper:Mix(paper,ink);round.BackColor=data.QrRound?Mix(paper,ink):paper;
+        trans.BackColor=data.QrTransparent?Mix(paper,ink):paper;
+        logo.Text=String.IsNullOrEmpty(data.QrLogo)?"Лого":"Убрать лого";
+        fg.BackColor=Color.FromArgb(data.QrInk);bg.BackColor=Color.FromArgb(data.QrPaper);
+        fg.ForeColor=fg.BackColor.GetBrightness()<.5f?Color.White:Color.Black;
+        bg.ForeColor=bg.BackColor.GetBrightness()<.5f?Color.White:Color.Black;
+        hint.SetToolTip(fg,"Цвет кода: "+ColorTranslator.ToHtml(Color.FromArgb(data.QrInk)));
+        hint.SetToolTip(bg,"Цвет фона: "+ColorTranslator.ToHtml(Color.FromArgb(data.QrPaper)));
+        fg.Invalidate();bg.Invalidate();field.Invalidate();
+    }
+    void Arrange()
+    {
+        int h=H,w=Math.Max(1,ClientSize.Width-8),x=4,y=4,gap=5;
+        int a=(w-gap)/2;
+        field.Bounds=new Rectangle(x,y,w,h*2+4);input.Bounds=new Rectangle(7,5,Math.Max(1,field.Width-14),Math.Max(1,field.Height-10));
+        y=field.Bottom+gap;square.Bounds=new Rectangle(x,y,a,h);round.Bounds=new Rectangle(x+a+gap,y,w-a-gap,h);
+        y+=h+gap;fg.Bounds=new Rectangle(x,y,a,h);bg.Bounds=new Rectangle(x+a+gap,y,w-a-gap,h);
+        y+=h+gap;trans.Bounds=new Rectangle(x,y,a,h);logo.Bounds=new Rectangle(x+a+gap,y,w-a-gap,h);
+        int bottom=ClientSize.Height-4;
+        int exportY=Math.Max(y+h+gap,bottom-h);
+        int sizeWidth=Math.Max(45,TextRenderer.MeasureText("8192",Font).Width+6),pxWidth=TextRenderer.MeasureText("px",Font).Width+3;
+        size.Bounds=new Rectangle(x,exportY+(h-size.PreferredHeight)/2,sizeWidth,size.PreferredHeight);px.Bounds=new Rectangle(size.Right+2,exportY,pxWidth,h);
+        int bx=px.Right+gap,remaining=Math.Max(2,x+w-bx),bw=(remaining-gap)/2;
+        png.Bounds=new Rectangle(bx,exportY,Math.Max(1,bw),h);svg.Bounds=new Rectangle(bx+bw+gap,exportY,Math.Max(1,remaining-bw-gap),h);
+        status.Bounds=new Rectangle(x,exportY-h-3,w,h);
+        int top=y+h+gap;preview.Bounds=new Rectangle(x,top,w,Math.Max(1,status.Top-top-3));
+    }
+    void Changed()
+    {
+        if(loading)return;changed();RefreshStyle();
+        timer.Stop();timer.Start();valid=false;status.Text="";png.Enabled=svg.Enabled=false;
+    }
+    void Pick(bool background)
+    {
+        using(ColorDialog dialog=new ColorDialog())
+        {
+            dialog.FullOpen=true;dialog.Color=Color.FromArgb(background?data.QrPaper:data.QrInk);
+            if(dialog.ShowDialog(FindForm())!=DialogResult.OK)return;
+            if(background)data.QrPaper=dialog.Color.ToArgb();else data.QrInk=dialog.Color.ToArgb();
+            Changed();
+        }
+    }
+    void ChooseLogo()
+    {
+        using(OpenFileDialog dialog=new OpenFileDialog())
+        {
+            dialog.Filter="Изображения (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg";
+            if(dialog.ShowDialog(FindForm())!=DialogResult.OK)return;
+            try
+            {
+                using(Image image=Image.FromFile(dialog.FileName))
+                {
+                    float scale=Math.Min(1f,Math.Min(256f/image.Width,256f/image.Height));
+                    using(Bitmap b=new Bitmap(Math.Max(1,(int)(image.Width*scale)),Math.Max(1,(int)(image.Height*scale)),PixelFormat.Format32bppArgb))
+                    using(MemoryStream ms=new MemoryStream())
+                    {
+                        using(Graphics g=Graphics.FromImage(b)){g.Clear(Color.Transparent);g.InterpolationMode=InterpolationMode.HighQualityBicubic;g.DrawImage(image,0,0,b.Width,b.Height);}
+                        b.Save(ms,ImageFormat.Png);data.QrLogo=Convert.ToBase64String(ms.ToArray());
+                    }
+                }
+                Changed();
+            }
+            catch(Exception e){MessageBox.Show(FindForm(),e.Message,"QR");}
+        }
+    }
+    void Generate()
+    {
+        valid=false;design=null;png.Enabled=svg.Enabled=false;
+        if(String.IsNullOrEmpty(data.QrText)){preview.SetImage(null);status.Text="Введите текст или ссылку";return;}
+        try
+        {
+            design=new QrDesign(data);Bitmap b=design.Render(Math.Max(480,design.Units*6));
+            valid=QrDesign.Verify(b,data.QrText);preview.SetImage(b);
+            status.Text=valid?(data.QrTransparent?"✓ На белом фоне":"✓ Код считывается"):"Не считывается — измените оформление";
+            png.Enabled=svg.Enabled=valid;
+        }
+        catch{preview.SetImage(null);status.Text="Не удалось создать QR — проверьте текст";}
+    }
+    bool Ready(out int pixels)
+    {
+        pixels=data.QrPixels;
+        if(timer.Enabled){timer.Stop();Generate();}
+        if(!valid||design==null){MessageBox.Show(FindForm(),"Сначала создайте считываемый QR-код.","QR");return false;}
+        if(!Int32.TryParse(size.Text,out pixels)||pixels<128||pixels>8192||pixels<design.Units*3)
+        {MessageBox.Show(FindForm(),"Выберите больший размер в пикселях (128–8192, не менее 3 пикселей на модуль).","QR");return false;}
+        return true;
+    }
+    void Export(bool vector)
+    {
+        int pixels;if(!Ready(out pixels))return;
+        using(SaveFileDialog dialog=new SaveFileDialog())
+        {
+            dialog.Filter=vector?"SVG (*.svg)|*.svg":"PNG (*.png)|*.png";dialog.FileName="QR";dialog.AddExtension=true;dialog.OverwritePrompt=true;
+            if(dialog.ShowDialog(FindForm())!=DialogResult.OK)return;
+            try
+            {
+                if(vector)File.WriteAllText(dialog.FileName,design.Svg(pixels),new UTF8Encoding(false));
+                else using(Bitmap b=design.Render(pixels))
+                {
+                    if(!QrDesign.Verify(b,data.QrText)){MessageBox.Show(FindForm(),"Код в этом размере не считывается. Увеличьте размер.","QR");return;}
+                    b.Save(dialog.FileName,ImageFormat.Png);
+                }
+                status.Text="Сохранено";
+            }
+            catch(Exception e){MessageBox.Show(FindForm(),e.Message,"QR");}
+        }
+    }
+    public void CopyImage()
+    {
+        int pixels;if(!Ready(out pixels))return;
+        try{using(Bitmap b=design.Render(pixels)){if(!QrDesign.Verify(b,data.QrText))return;Clipboard.SetImage(b);}status.Text="QR скопирован";}
+        catch(Exception e){MessageBox.Show(FindForm(),e.Message,"QR");}
+    }
+    public void ShowLicense()
+    {
+        using(Form dialog=new Form())
+        using(TextBox box=new TextBox())
+        using(Stream stream=typeof(QrPane).Assembly.GetManifestResourceStream("Shpora.Qr.License"))
+        {
+            dialog.Text="ZXing.Net — Apache 2.0";dialog.Size=new Size(650,520);dialog.StartPosition=FormStartPosition.CenterParent;
+            box.Multiline=true;box.ReadOnly=true;box.ScrollBars=ScrollBars.Vertical;box.Dock=DockStyle.Fill;
+            using(StreamReader reader=new StreamReader(stream))box.Text=reader.ReadToEnd();
+            dialog.Controls.Add(box);dialog.ShowDialog(FindForm());
+        }
+    }
+}

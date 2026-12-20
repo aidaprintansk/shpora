@@ -17,3 +17,8 @@ Included data: Freedoom Phase 1 and Phase 2, Phase 2 launched by default.
 
 No commercial DOOM IWAD or assets are included.
 Shpora launches the separate executable as a process; upstream engine and data are not modified.
+
+ZXing.Net 0.16.11 (Apache License 2.0)
+Copyright ZXing.Net authors and ZXing authors.
+Upstream: https://github.com/micjahn/ZXing.Net/tree/v0.16.11.0
+The unmodified .NET Framework assembly is embedded in Shpora. COPYING is embedded and accessible through the QR sheet menu.
