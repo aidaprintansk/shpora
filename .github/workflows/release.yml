@@ -2,7 +2,7 @@ name: Build and release Shpora
 
 on:
   push:
-    branches: [main]
+    branches: [main, ui/modern-menu-1.6.2]
   workflow_dispatch:
 
 permissions:
@@ -26,6 +26,13 @@ jobs:
         with:
           name: shpora-windows
           path: dist/*
+          if-no-files-found: error
+      - name: Menu previews
+        if: github.ref == 'refs/heads/ui/modern-menu-1.6.2'
+        uses: actions/upload-artifact@v4
+        with:
+          name: shpora-menu-previews
+          path: build/menu-previews/*.png
           if-no-files-found: error
       - name: Publish new version
         if: github.ref == 'refs/heads/main'

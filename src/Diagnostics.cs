@@ -91,6 +91,21 @@ internal static class UiRegression
         get { return Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"..","build","ui-test")); }
     }
 
+    static void Require(Sheet sheet,string page,string action)
+    {
+        ModernSheetMenu menu=sheet.CurrentMenu;
+        if(menu==null||menu.IsDisposed||!menu.Visible||menu.PageName!=page)
+            throw new IOException("Unexpected menu page: "+page);
+        if(action!=null&&!menu.ContainsAction(action))
+            throw new IOException("Missing menu action: "+action);
+        if(!Screen.FromControl(menu).WorkingArea.Contains(menu.Bounds))
+            throw new IOException("Menu outside working area");
+    }
+    static void Click(Sheet sheet,string action)
+    {
+        if(!sheet.CurrentMenu.ClickAction(action))throw new IOException("Menu action failed: "+action);
+    }
+
     internal static int Run()
     {
         // This directory belongs to the CI build, never the user's notes directory.
@@ -100,7 +115,7 @@ internal static class UiRegression
         ShporaLog.UseTestFolder(Path.Combine(root,"logs"));
         ShporaLog.Write("ui-test.begin");
         var sample = new List<SheetData> {
-            new SheetData { Text="test note", X=40,Y=40,W=300,H=200 },
+            new SheetData { Text="test note", X=40,Y=40,W=300,H=200, Paper=Color.FromArgb(239,236,215).ToArgb(),Ink=Color.FromArgb(51,48,53).ToArgb(),RoundedCorners=true },
             new SheetData { IsPress=true, RoundedCorners=true,X=380,Y=40,W=444,H=608 },
         };
         using (FileStream stream=File.Create(Path.Combine(root,"sheets.xml"))) SheetStorage.Write(stream,sample);
@@ -109,6 +124,17 @@ internal static class UiRegression
             throw new IOException("simulated offline");
         });
         int tick=0, failed=0;
+        Sheet note=null,press=null;
+        foreach(Form f in Application.OpenForms)
+        {
+            Sheet sh=f as Sheet;
+            if(sh==null)continue;
+            if(sh.Text.IndexOf("полиграфиста",StringComparison.Ordinal)>=0)press=sh;
+            else note=sh;
+        }
+        if(note==null||press==null)throw new IOException("Missing smoke-test sheet");
+        string screenshots=Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"..","build","menu-previews"));
+        Directory.CreateDirectory(screenshots);
         var probe=new System.Windows.Forms.Timer {Interval=1000};
         probe.Tick+=delegate {
             try
@@ -125,6 +151,56 @@ internal static class UiRegression
                             f.Invalidate(true);
                             f.Update();
                         }
+                }
+                if(tick==8) note.ShowMenuPage("main");
+                if(tick==9)
+                {
+                    Require(note,"main","Журнал логов");
+                    note.CurrentMenu.Capture(Path.Combine(screenshots,"01-light-main.png"));
+                    Click(note,"Программы");
+                }
+                if(tick==10)
+                {
+                    Require(note,"programs","Калькулятор полиграфиста");
+                    if(!note.CurrentMenu.ContainsAction("DOOM")||!note.CurrentMenu.ContainsAction("QR-генератор"))
+                        throw new IOException("Missing program");
+                    note.CurrentMenu.Capture(Path.Combine(screenshots,"02-light-programs.png"));
+                    Click(note,"‹");
+                }
+                if(tick==11){Require(note,"main","Настройки");Click(note,"Настройки");}
+                if(tick==12)
+                {
+                    Require(note,"settings","Обновление");
+                    note.CurrentMenu.Capture(Path.Combine(screenshots,"03-light-settings.png"));
+                    Click(note,"12 pt");
+                }
+                if(tick==13){Require(note,"sizes","16 pt");Click(note,"16 pt");}
+                if(tick==14)
+                {
+                    Require(note,"settings","16 pt");
+                    if(manager.Data[0].FontSize!=16)throw new IOException("Size not saved");
+                    Click(note,"16 pt");
+                }
+                if(tick==15){Require(note,"sizes","12 pt");Click(note,"12 pt");}
+                if(tick==16){Require(note,"settings","12 pt");Click(note,"‹");}
+                if(tick==17){Require(note,"main","Закрытые листки");Click(note,"Закрытые листки");}
+                if(tick==18)
+                {
+                    Require(note,"closed",null);
+                    note.CurrentMenu.Dismiss();
+                    press.ShowMenuPage("main");
+                }
+                if(tick==19)
+                {
+                    Require(press,"main","Копировать расчёт");
+                    press.CurrentMenu.Capture(Path.Combine(screenshots,"04-dark-main.png"));
+                    Click(press,"Настройки");
+                }
+                if(tick==20)
+                {
+                    Require(press,"settings","Обновление");
+                    press.CurrentMenu.Capture(Path.Combine(screenshots,"05-dark-settings.png"));
+                    press.CurrentMenu.Dismiss();ShporaLog.Write("ui-test.menu.pass");
                 }
                 if(tick>=22)
                 {
@@ -150,7 +226,7 @@ internal static class UiRegression
         if(!log.Contains("ui-test.update.reader") || !log.Contains("update.check.failed") ||
            !log.Contains("save.ok") || !log.Contains("sheet.open kind=press") ||
            !log.Contains("ui-test.idle ticks=22 press.visible=True") ||
-           !log.Contains("ui-test.end code=0")) failed=4;
+           !log.Contains("ui-test.end code=0") || !log.Contains("ui-test.menu.pass")) failed=4;
         if(log.Contains("test note")) failed=5;
         if(failed==0)
         {

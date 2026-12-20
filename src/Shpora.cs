@@ -527,7 +527,8 @@ public class Sheet : Form
     readonly NoteButton button = new NoteButton(false);
     readonly NoteButton minimize = new NoteButton(true);
     readonly ToolTip hint = new ToolTip();
-    ContextMenuStrip menu;
+    ModernSheetMenu menu;
+    DateTime menuClosedAt=DateTime.MinValue;
     public Sheet(SheetManager m, SheetData d)
     {
         manager = m; data = d;
@@ -590,11 +591,13 @@ public class Sheet : Form
             if (e.Control && e.Shift && e.KeyCode == Keys.C)
             { CopyText(false); e.SuppressKeyPress = true; }
         };
+        VisibleChanged += delegate { if(!Visible && menu!=null&&!menu.IsDisposed) menu.Dismiss(); };
         Move += delegate { RememberBounds(); };
         Resize += delegate { if (WindowState == FormWindowState.Normal) RepositionControls(); RememberBounds(); };
         ResizeEnd += delegate { if(qr!=null){qr.Refresh();Invalidate(true);Update();} };
         FormClosing += delegate(object sender, FormClosingEventArgs e)
         {
+            if(menu!=null&&!menu.IsDisposed)menu.Dismiss();
             ShporaLog.Write("sheet.closing kind="+ShporaLog.Kind(data)+" reason="+e.CloseReason);
             if (doom != null) doom.BeforeSheetClose();
             RememberBounds(); if (calculator == null && picker == null && doom == null && checklist == null && qr == null && imageOptimizer == null && pressPane == null) data.Text = editor.Text;
@@ -604,7 +607,7 @@ public class Sheet : Form
         };
         FormClosed += delegate
         {
-            if (menu != null) menu.Dispose();
+            if (menu != null && !menu.IsDisposed) menu.Dismiss();
             if (calculator != null || picker != null || doom != null || checklist != null || qr != null || imageOptimizer != null || pressPane != null) editor.Dispose();
             hint.Dispose();
             manager.Closed(data);
@@ -672,93 +675,160 @@ public class Sheet : Form
         try { Clipboard.SetText(text); hint.Show("Скопировано", button, 0, 25, 900); }
         catch { hint.Show("Буфер обмена занят", button, 0, 25, 900); }
     }
+    internal Color MenuInk { get { return editor.ForeColor; } }
+    internal ModernSheetMenu CurrentMenu { get { return menu; } }
+
     void ShowMenu(object sender, EventArgs e)
     {
-        if (menu != null) menu.Dispose();
-        menu = new ContextMenuStrip();
-        menu.Items.Add("Шрифт и размер...", null, delegate
-        {
-            using (FontDialog f = new FontDialog())
-            {
-                f.Font = editor.Font; f.ShowEffects = false;
-                if (f.ShowDialog(this) == DialogResult.OK)
-                {
-                    data.FontName = f.Font.Name; data.FontSize = f.Font.Size;
-                    data.FontStyle = (int)f.Font.Style; ApplyStyle(); manager.Save();
-                }
-            }
-        });
-        menu.Items.Add("Цвет шрифта...", null, delegate { PickColor(false); });
-        menu.Items.Add("Цвет листка...", null, delegate { PickColor(true); });
-        ToolStripMenuItem corners = new ToolStripMenuItem("Скруглённые углы");
-        corners.Checked = data.RoundedCorners;
-        corners.Click += delegate
-        {
-            data.RoundedCorners = !data.RoundedCorners;
-            ApplyCorners();
-            Invalidate();
-            manager.Save();
+        if(menu!=null&&!menu.IsDisposed){menu.Dismiss();return;}
+        if((DateTime.UtcNow-menuClosedAt).TotalMilliseconds<180)return;
+        ShowMenuPage("main");
+    }
+
+    internal void ShowMenuPage(string page)
+    {
+        if(IsDisposed||Disposing||!Visible)return;
+        if(menu!=null&&!menu.IsDisposed)menu.Dismiss();
+        var popup=new ModernSheetMenu(this,button,PopulateMenu);
+        menu=popup;
+        popup.FormClosed+=delegate {
+            if(menu==popup)menu=null;
+            menuClosedAt=DateTime.UtcNow;
+            ShporaLog.Write("menu.closed");
         };
-        menu.Items.Add(corners);
-        menu.Items.Add(new ToolStripSeparator());
-        if (doom != null)
+        try
         {
-            if (doom.IsRunning) menu.Items.Add("Завершить игру", null, delegate { doom.CloseGame(); });
-            else menu.Items.Add("Файлы игры...", null, delegate { doom.ToggleSettings(); });
+            popup.ShowPage(page);
+            popup.Show(this);
+            popup.Activate();
+            ShporaLog.Write("menu.open page="+page);
         }
-        if (qr != null)
+        catch
         {
-            ToolStripMenuItem quiet=new ToolStripMenuItem("Стандартное поле QR (4 модуля)");
-            quiet.Checked=data.QrWideMargin;quiet.Enabled=data.QrRound;
-            quiet.Click+=delegate{qr.ToggleWideMargin();};menu.Items.Add(quiet);
-            menu.Items.Add("Лицензия ZXing.Net", null, delegate { qr.ShowLicense(); });
+            popup.Dispose();
+            if(menu==popup)menu=null;
+            throw;
         }
-        if (imageOptimizer != null) {
-            menu.Items.Add("Изменить размер...", null, delegate { imageOptimizer.ChangeMaxSide(); });
-            menu.Items.Add("Лицензии оптимизатора", null, delegate { imageOptimizer.ShowLicenses(); });
-        }
-        if (doom == null && imageOptimizer == null) menu.Items.Add(pressPane != null ? "Копировать расчёт" : qr != null ? "Копировать QR" : checklist != null ? "Копировать список" : picker != null ? "Копировать HEX" : (calculator == null ? "Копировать весь текст" : "Копировать результат"), null, delegate { CopyText(false); });
-        menu.Items.Add("Добавить листок", null, delegate { manager.NewSheet(data); });
-        ToolStripMenuItem programs = new ToolStripMenuItem("Программы");
-        programs.DropDownItems.Add("Калькулятор полиграфиста", null, delegate { manager.NewPress(data); });
-        programs.DropDownItems.Add("Оптимизатор изображений", null, delegate { manager.NewImageOptimizer(data); });
-        programs.DropDownItems.Add("QR-генератор", null, delegate { manager.NewQr(data); });
-        programs.DropDownItems.Add("Чек-лист", null, delegate { manager.NewChecklist(data); });
-        programs.DropDownItems.Add("Калькулятор", null, delegate { manager.NewCalculator(data); });
-        programs.DropDownItems.Add("Picker", null, delegate { manager.NewPicker(data); });
-        programs.DropDownItems.Add("DOOM", null, delegate { manager.NewDoom(data); });
-        menu.Items.Add(programs);
-        menu.Items.Add("Свернуть все листки в трей", null, delegate { manager.HideAllSheets(); });
-        ToolStripMenuItem restore = new ToolStripMenuItem("Закрытые листки");
-        foreach (SheetData d in manager.Data)
+    }
+
+    void PickMenuFont()
+    {
+        using(FontDialog f=new FontDialog())
         {
-            if (!d.Closed) continue;
-            SheetData item = d;
-            string caption = String.IsNullOrWhiteSpace(d.Text) ? "Пустой листок" : d.Text.Replace("\r", " ").Replace("\n", " ");
-            if (d.IsCalculator) caption = "Калькулятор: " + (String.IsNullOrWhiteSpace(d.Text) ? "новый" : d.Text);
-            if (d.IsPicker) caption = "Picker: " + PickerPane.HexCode(Color.FromArgb(d.PickedColor));
-            if (d.IsDoom) caption = "DOOM — запуск игры";
-            if (d.IsPress) caption = "Калькулятор полиграфиста";
-            if (d.IsImageOptimizer) caption = "Оптимизатор изображений";
-            if (d.IsQr) caption = "QR: " + (d.QrVCard && d.QrContactData!=null ? d.QrContactData.DisplayName : (String.IsNullOrWhiteSpace(d.QrText) ? "пустой" : d.QrText.Replace("\r"," ").Replace("\n"," ")));
-            if (d.IsChecklist) caption = "Чек-лист: " + (String.IsNullOrWhiteSpace(d.ChecklistTitle) ? "без названия" : d.ChecklistTitle);
-            if (caption.Length > 38) caption = caption.Substring(0, 38) + "...";
-            restore.DropDownItems.Add(caption, null, delegate { manager.Open(item); });
+            f.Font=editor.Font;f.ShowEffects=false;
+            if(f.ShowDialog(this)==DialogResult.OK)
+            {
+                data.FontName=f.Font.Name;data.FontSize=f.Font.Size;data.FontStyle=(int)f.Font.Style;
+                ApplyStyle();manager.Save();
+            }
         }
-        restore.Enabled = restore.DropDownItems.Count > 0; menu.Items.Add(restore);
-        menu.Items.Add(new ToolStripSeparator());
-        ToolStripMenuItem startup = new ToolStripMenuItem("Запускать вместе с Windows");
-        startup.Checked = manager.StartupEnabled();
-        startup.Click += delegate { manager.SetStartup(!manager.StartupEnabled()); };
-        menu.Items.Add(startup);
-        menu.Items.Add("Проверить обновления...", null, delegate
+    }
+    void ChangeFontSize(float size)
+    {
+        data.FontSize=size;ApplyStyle();manager.Save();
+    }
+    string CopyLabel()
+    {
+        if(doom!=null||imageOptimizer!=null)return null;
+        return pressPane!=null?"Копировать расчёт":qr!=null?"Копировать QR":checklist!=null?"Копировать список":picker!=null?"Копировать HEX":calculator==null?"Копировать текст":"Копировать результат";
+    }
+    void PopulateMenu(ModernSheetMenu popup,string page)
+    {
+        switch(page)
         {
-            manager.ShowUpdates(this);
-        });
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Открыть журнал", null, delegate { ShporaLog.Open(); });
-        menu.Items.Add("Закрыть листок", null, delegate { Close(); });
-        menu.Show(button, new Point(button.Width, button.Height), ToolStripDropDownDirection.BelowLeft);
+            case "settings":
+                popup.Header("Настройки");
+                popup.Caption("Шрифт и размер");
+                popup.Pair(editor.Font.Name,delegate {popup.Run(PickMenuFont,"settings");},
+                    editor.Font.Size.ToString("0.#",CultureInfo.CurrentCulture)+" pt",delegate {popup.Navigate("sizes");});
+                popup.Row("Цвет шрифта",delegate {popup.Run(delegate {PickColor(false);},"settings");},"swatch",true,false,true,Color.FromArgb(data.Ink));
+                popup.Row("Цвет листка",delegate {popup.Run(delegate {PickColor(true);},"settings");},"swatch",true,false,true,Color.FromArgb(data.Paper));
+                popup.Row("Скруглённые углы",delegate {
+                    data.RoundedCorners=!data.RoundedCorners;ApplyCorners();Invalidate();manager.Save();popup.RefreshPage();
+                },data.RoundedCorners?"checked":"unchecked",true,false);
+                popup.Row("Запускать вместе с Windows",delegate {
+                    // Registry access can show an error dialog. Close first and reload the actual setting.
+                    popup.Run(delegate {manager.SetStartup(!manager.StartupEnabled());},"settings");
+                },manager.StartupEnabled()?"checked":"unchecked",true,false);
+                if(doom!=null||qr!=null||imageOptimizer!=null)
+                {
+                    popup.Caption("Текущий инструмент");
+                    if(doom!=null)
+                    {
+                        if(doom.IsRunning)popup.Row("Завершить игру",delegate {popup.Run(doom.CloseGame);});
+                        else popup.Row("Файлы игры…",delegate {popup.Run(doom.ToggleSettings);});
+                    }
+                    if(qr!=null)
+                    {
+                        popup.Row("Стандартное поле QR (4 модуля)",delegate {qr.ToggleWideMargin();popup.RefreshPage();},
+                            data.QrWideMargin?"checked":"unchecked",true,false,data.QrRound);
+                        popup.Row("Лицензия ZXing.Net",delegate {popup.Run(qr.ShowLicense);});
+                    }
+                    if(imageOptimizer!=null)
+                    {
+                        popup.Row("Изменить размер…",delegate {popup.Run(imageOptimizer.ChangeMaxSide);});
+                        popup.Row("Лицензии оптимизатора",delegate {popup.Run(imageOptimizer.ShowLicenses);});
+                    }
+                }
+                popup.Row("Обновление",delegate {popup.Run(delegate {manager.ShowUpdates(this);});});
+                popup.Footer("Версия "+UpdateDialog.CurrentVersion);
+                return;
+            case "sizes":
+                popup.Header("Размер шрифта","settings");
+                popup.Caption("Пункты");
+                float[] sizes={8,9,10,11,12,14,16,18,20,24,28,32,36,48,60};
+                foreach(float size in sizes)
+                {
+                    float value=size;
+                    popup.Row(value.ToString("0",CultureInfo.InvariantCulture)+" pt",delegate {
+                        ChangeFontSize(value);popup.Navigate("settings");
+                    },Math.Abs(editor.Font.Size-value)<.05f?"checked":"unchecked",true,false);
+                }
+                popup.Row("Другой размер…",delegate {popup.Run(PickMenuFont,"settings");});
+                return;
+            case "programs":
+                popup.Header("Программы");
+                popup.Row("Калькулятор полиграфиста",delegate {popup.Run(delegate {manager.NewPress(data);});},"press",true,false);
+                popup.Row("Оптимизатор изображений",delegate {popup.Run(delegate {manager.NewImageOptimizer(data);});},"image",true,false);
+                popup.Row("QR-генератор",delegate {popup.Run(delegate {manager.NewQr(data);});},"qr",true,false);
+                popup.Row("Чек-лист",delegate {popup.Run(delegate {manager.NewChecklist(data);});},"list",true,false);
+                popup.Row("Калькулятор",delegate {popup.Run(delegate {manager.NewCalculator(data);});},"calc",true,false);
+                popup.Row("Picker",delegate {popup.Run(delegate {manager.NewPicker(data);});},"picker",true,false);
+                popup.Row("DOOM",delegate {popup.Run(delegate {manager.NewDoom(data);});},"game",true,false);
+                return;
+            case "closed":
+                popup.Header("Закрытые листки");
+                bool any=false;
+                foreach(SheetData d in manager.Data)
+                {
+                    if(!d.Closed)continue;
+                    any=true;
+                    SheetData item=d;
+                    string caption=String.IsNullOrWhiteSpace(d.Text)?"Пустой листок":d.Text.Replace("\r"," ").Replace("\n"," ");
+                    if(d.IsCalculator)caption="Калькулятор: "+(String.IsNullOrWhiteSpace(d.Text)?"новый":d.Text);
+                    if(d.IsPicker)caption="Picker: "+PickerPane.HexCode(Color.FromArgb(d.PickedColor));
+                    if(d.IsDoom)caption="DOOM — запуск игры";
+                    if(d.IsPress)caption="Калькулятор полиграфиста";
+                    if(d.IsImageOptimizer)caption="Оптимизатор изображений";
+                    if(d.IsQr)caption="QR: "+(d.QrVCard&&d.QrContactData!=null?d.QrContactData.DisplayName:(String.IsNullOrWhiteSpace(d.QrText)?"пустой":d.QrText.Replace("\r"," ").Replace("\n"," ")));
+                    if(d.IsChecklist)caption="Чек-лист: "+(String.IsNullOrWhiteSpace(d.ChecklistTitle)?"без названия":d.ChecklistTitle);
+                    if(caption.Length>100)caption=caption.Substring(0,100)+"…";
+                    popup.Row(caption,delegate {popup.Run(delegate {manager.Open(item);});},"note",true,false);
+                }
+                if(!any)popup.Footer("Закрытых листков нет");
+                return;
+            default:
+                popup.Row("Настройки",delegate {popup.Navigate("settings");});
+                popup.Row("Добавить листок",delegate {popup.Run(delegate {manager.NewSheet(data);});});
+                popup.Row("Программы",delegate {popup.Navigate("programs");});
+                popup.Row("Свернуть все листки",delegate {popup.Run(manager.HideAllSheets);});
+                popup.Row("Закрытые листки",delegate {popup.Navigate("closed");});
+                string copyLabel=CopyLabel();
+                if(copyLabel!=null)popup.Row(copyLabel,delegate {popup.Run(delegate {CopyText(false);});},"copy",true,false);
+                popup.Row("Журнал логов",delegate {popup.Run(ShporaLog.Open);},"log",true,false);
+                popup.Row("Закрыть листок",delegate {popup.Run(Close);});
+                return;
+        }
     }
     void SelectScreenColor()
     {
