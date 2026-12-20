@@ -125,6 +125,35 @@ sealed class ImageOptimizerEngine : IDisposable
             File.Replace(stage,source,null);
         }finally{if(File.Exists(stage))File.Delete(stage);}
     }
+    static string ConvertAndReplaceVerified(string source,string snapshot,string output,string targetExtension)
+    {
+        string destination=Path.ChangeExtension(source,targetExtension);
+        if(File.Exists(destination)||Directory.Exists(destination))throw new IOException("Файл "+Path.GetFileName(destination)+" уже существует; исходник сохранён");
+        string dir=Path.GetDirectoryName(source),token=Guid.NewGuid().ToString("N");
+        string stage=Path.Combine(dir,".shpora-"+token+".tmp");
+        string backup=Path.Combine(dir,".shpora-original-"+token+Path.GetExtension(source));
+        bool published=false,moved=false;
+        try {
+            using(Stream src=File.OpenRead(output))using(FileStream dst=new FileStream(stage,FileMode.CreateNew,FileAccess.Write,FileShare.None)){src.CopyTo(dst);dst.Flush(true);}
+            if(!SameFile(stage,output))throw new IOException("Не удалось проверить сохранённые данные");
+            if(!SameFile(source,snapshot))throw new IOException("Исходник изменился во время обработки");
+            // Move without overwrite: protects an existing file in the new format, including a racing writer.
+            File.Move(stage,destination);published=true;
+            if(!SameFile(destination,output))throw new IOException("Новый файл изменился во время сохранения");
+            // Keep a recoverable original until the new file and the moved source are verified.
+            File.Move(source,backup);moved=true;
+            if(!SameFile(backup,snapshot)||!SameFile(destination,output))throw new IOException("Файл изменился во время замены");
+            File.Delete(backup);moved=false;
+            return destination;
+        }catch(Exception ex){
+            if(moved&&File.Exists(backup)){
+                try{File.Move(backup,source);moved=false;}catch{}
+                if(moved)throw new IOException("Исходник сохранён в резервном файле "+backup+". "+ex.Message,ex);
+            }
+            if(published)throw new IOException("Новый файл создан, исходник не удалён: "+ex.Message,ex);
+            throw;
+        }finally{if(File.Exists(stage))File.Delete(stage);}
+    }
     public sealed class Result
     {
         public string Source,Output,Message;
@@ -182,8 +211,9 @@ sealed class ImageOptimizerEngine : IDisposable
             CheckCanceled();
             if(!measureOnly&&overwrite)
             {
-                if(ext!=target)throw new IOException("Перезапись возможна только в исходном формате");
-                ReplaceVerified(source,a,b);result.Output=source;result.Replaced=true;
+                if(ext==target){ReplaceVerified(source,a,b);result.Output=source;}
+                else result.Output=ConvertAndReplaceVerified(source,a,b,target);
+                result.Replaced=true;
             }
             else if(!measureOnly)result.Output=NewFile(destination,Path.GetFileNameWithoutExtension(source),target,b);
             result.Message=StatsText(result.Before,result.After);
@@ -246,6 +276,16 @@ sealed class ImageOptimizerEngine : IDisposable
                 if(!replace.Replaced||replace.Output!=target)return false;
                 using(Bitmap bm=engine.Preview(target))if(bm.Width!=120||bm.Height!=80)return false;
                 if(Directory.GetFiles(dir,"*.tmp").Length!=0)return false;
+                string cross=Path.Combine(dir,"cross.png");File.Copy(src,cross);
+                Result convertedReplace=engine.Optimize(cross,dir,1,3,85,120,false,true);
+                string webp=Path.ChangeExtension(cross,"webp");
+                if(!convertedReplace.Replaced||convertedReplace.Output!=webp||File.Exists(cross)||!File.Exists(webp))return false;
+                using(Bitmap bm=engine.Preview(webp))if(bm.Width!=120||bm.Height!=80)return false;
+                File.Copy(src,cross);string collision=Path.ChangeExtension(cross,"webp");byte[] oldWebp=File.ReadAllBytes(collision);bool refused=false;
+                try{engine.Optimize(cross,dir,1,3,85,120,false,true);}catch(IOException){refused=true;}
+                if(!refused||!SameFile(cross,src)||!File.Exists(collision))return false;
+                byte[] afterWebp=File.ReadAllBytes(collision);if(oldWebp.Length!=afterWebp.Length)return false;for(int z=0;z<oldWebp.Length;z++)if(oldWebp[z]!=afterWebp[z])return false;
+                if(Directory.GetFiles(dir,".shpora-original-*").Length!=0||Directory.GetFiles(dir,"*.tmp").Length!=0)return false;
                 if(j.After>j.Before||j.Before<=0)return false;
                 byte[] check=File.ReadAllBytes(src);if(check.Length!=original.Length)return false;
                 for(int i=0;i<check.Length;i++)if(check[i]!=original[i])return false;
@@ -452,7 +492,7 @@ public sealed class ImageOptimizerPane : Panel
         for(int i=0;i<5;i++){int index=i;formats[i]=new ImageOption{Text=labels[i]};formats[i].Click+=delegate{data.ImageFormat=index;SettingsChanged();};Controls.Add(formats[i]);}
         data.ImageFormat=Math.Max(0,Math.Min(4,data.ImageFormat));
         compression.Value=data.ImageCompression<0?(data.ImageMode==0?0:Math.Max(1,100-data.ImageQuality)):Math.Max(0,Math.Min(100,data.ImageCompression));
-        strip.Checked=data.ImageStrip;same.Checked=data.ImageSameFolder;overwrite.Checked=data.ImageOverwrite&&same.Checked&&data.ImageFormat==0;
+        strip.Checked=data.ImageStrip;same.Checked=data.ImageSameFolder;overwrite.Checked=data.ImageOverwrite&&same.Checked;
         path.Text=data.ImageDestination??"";loading=false;
         compression.ValueChanged+=delegate{SettingsChanged();};
         strip.CheckedChanged+=delegate{SettingsChanged();};same.CheckedChanged+=delegate{if(!same.Checked)overwrite.Checked=false;if(!same.Checked&&String.IsNullOrWhiteSpace(path.Text)&&files.Count>0)path.Text=Path.GetDirectoryName(files[0]);SettingsChanged();Arrange();};
@@ -461,7 +501,7 @@ public sealed class ImageOptimizerPane : Panel
         card.AddRequested+=Choose;card.ClearRequested+=delegate{files.Clear();results.Clear();RefreshFiles();};card.RemoveRequested+=RemoveSelected;
         card.SelectionChanged+=delegate{int i=card.SelectedIndex;if(i>=0&&i<card.Rows.Count)hint.SetToolTip(card,card.Rows[i]+"\n"+(i<card.Stats.Count?card.Stats[i]:"")+"\n"+(i<card.Details.Count?card.Details[i]:"")+"\nКорзина / Delete — убрать выбранный; + — добавить; × — очистить");};
         foreach(Control c in new Control[]{this,card}){c.AllowDrop=true;c.DragEnter+=delegate(object sender,DragEventArgs e){e.Effect=!busy&&e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;};c.DragDrop+=delegate(object sender,DragEventArgs e){if(!busy&&e.Data.GetDataPresent(DataFormats.FileDrop))AddFiles((string[])e.Data.GetData(DataFormats.FileDrop));};}
-        hint.SetToolTip(overwrite,"Только исходный формат и папка. Перед заменой потребуется подтверждение.");hint.SetToolTip(compression,"0 — без потерь; 10 — минимальное; 40 — среднее; 65 — сильное; 85 — экстремальное. PNG остаётся без потерь.");
+        hint.SetToolTip(overwrite,"Только в папке исходника. При смене формата сохраняется файл с новым расширением без суффикса, затем удаляется старый. Совпадающий файл не заменяется. Требуется подтверждение.");hint.SetToolTip(compression,"0 — без потерь; 10 — минимальное; 40 — среднее; 65 — сильное; 85 — экстремальное. PNG остаётся без потерь.");
         hint.SetToolTip(strip,"Удаляет EXIF, XMP, IPTC и комментарии: GPS, данные камеры и другие служебные сведения. Обычно экономия небольшая; ICC-профиль сохраняется.\nДля архива оригиналов лучше не включать.");
         hint.SetToolTip(browse,"Выбрать папку");hint.SetToolTip(path,"Вставьте путь к существующей папке (Ctrl+V).");
         measureTimer.Interval=450;measureTimer.Tick+=delegate{measureTimer.Stop();BeginMeasure();};
@@ -498,7 +538,7 @@ public sealed class ImageOptimizerPane : Panel
     void SettingsChanged()
     {
         if(loading)return;
-        if((!same.Checked||data.ImageFormat!=0)&&overwrite.Checked){overwrite.Checked=false;return;}
+        if(!same.Checked&&overwrite.Checked){overwrite.Checked=false;return;}
         data.ImageCompression=compression.Value;data.ImageMode=compression.Value==0?0:compression.Value<40?1:2;data.ImageQuality=Math.Max(1,100-compression.Value);
         data.ImageStrip=strip.Checked;data.ImageSameFolder=same.Checked;data.ImageOverwrite=overwrite.Checked;data.ImageDestination=path.Text;
         string kind=compression.Value==0?"без потерь":compression.Value<=10?"минимальное":compression.Value<65?"среднее":compression.Value<85?"сильное":"экстремальное";
@@ -510,7 +550,7 @@ public sealed class ImageOptimizerPane : Panel
     void UpdateButtons()
     {
         card.Busy=busy;compression.Enabled=strip.Enabled=same.Enabled=path.Enabled=browse.Enabled=!busy;
-        overwrite.Enabled=!busy&&same.Checked&&data.ImageFormat==0;
+        overwrite.Enabled=!busy&&same.Checked;
         for(int i=0;i<5;i++){formats[i].Enabled=!busy;formats[i].Selected=data.ImageFormat==i;formats[i].Invalidate();}
         start.Enabled=!busy&&files.Count>0;start.Invalidate();overwrite.Invalidate();card.Invalidate();
     }
@@ -618,10 +658,10 @@ public sealed class ImageOptimizerPane : Panel
     void ProcessFiles()
     {
         if(busy||files.Count==0)return;
-        bool sourceDir=same.Checked,replace=overwrite.Checked&&sourceDir&&data.ImageFormat==0;
+        bool sourceDir=same.Checked,replace=overwrite.Checked&&sourceDir;
         string folder="";
         if(!sourceDir){try{folder=Path.GetFullPath(path.Text.Trim().Trim('"'));if(!Directory.Exists(folder))throw new IOException();}catch{MessageBox.Show(FindForm(),"Вставьте путь к существующей папке или выберите её.","Сохранение");path.Focus();return;}}
-        if(replace&&MessageBox.Show(FindForm(),"Заменить исходные файлы ("+files.Count+")? Уменьшение качества необратимо. Отдельные копии не будут созданы.","Перезапись исходников",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+        if(replace&&MessageBox.Show(FindForm(),"Заменить исходные файлы ("+files.Count+")? При смене формата исходник будет удалён только после проверки нового файла с прежним именем и новым расширением. Если такой файл уже существует, исходник сохранится. Потери качества необратимы.","Перезапись исходников",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
         string[] input=files.ToArray();int m=data.ImageMode,f=data.ImageFormat,q=data.ImageQuality,n=data.ImageMaxSide;bool remove=strip.Checked;
         CancelMeasure();results.Clear();for(int i=0;i<input.Length;i++)results.Add(null);
         busy=true;UpdateButtons();status.Text="Подготовка…";
@@ -637,7 +677,8 @@ public sealed class ImageOptimizerPane : Panel
         };
         worker.ProgressChanged+=delegate(object sender,ProgressChangedEventArgs e){
             if(IsDisposed)return;int i=e.ProgressPercentage;ImageOptimizerEngine.Result r=(ImageOptimizerEngine.Result)e.UserState;
-            results[i]=r;card.SetStat(i,ResultStat(r,input[i]),r.Message);status.Text=(i+1)+" / "+input.Length;
+            results[i]=r;if(r.Replaced&&!String.IsNullOrEmpty(r.Output)){files[i]=r.Output;card.Rows[i]=Path.GetFileName(r.Output);}
+            card.SetStat(i,ResultStat(r,input[i]),r.Message);status.Text=(i+1)+" / "+input.Length;
         };
         worker.RunWorkerCompleted+=delegate(object sender,RunWorkerCompletedEventArgs e){
             worker.Dispose();if(IsDisposed)return;busy=false;
@@ -654,7 +695,8 @@ public sealed class ImageOptimizerPane : Panel
             p.ApplyStyle(Color.Beige,Color.Black,f);
             p.Size=new Size(p.MinimumLeafSize.Width-18,p.MinimumLeafSize.Height-33);
             foreach(bool source in new bool[]{true,false}){
-                p.same.Checked=source;p.Arrange();
+                p.same.Checked=source;p.data.ImageFormat=3;p.SettingsChanged();p.Arrange();
+                if(p.overwrite.Enabled!=source)return false;
                 foreach(Control c in new Control[]{p.card,p.compression,p.formats[4],p.start,p.same,p.overwrite,p.status})if(c.Right>p.Width||c.Bottom>p.Height||c.Top<0)return false;
                 if(!source&&(p.pathFrame.Bottom>p.Height||p.browse.Right>p.Width))return false;
             }
