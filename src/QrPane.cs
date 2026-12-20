@@ -27,21 +27,128 @@ static class QrLibrary
     }
 }
 
+public sealed class QrContact
+{
+    public string First="",Last="",Company="",Job="",Phone="",Email="",Website="",Address="";
+    public string DisplayName
+    {
+        get { string n=((First??"")+" "+(Last??"")).Trim();return n.Length==0?(Company??"").Trim():n; }
+    }
+    static string Escape(string value)
+    {return (value??"").Trim().Replace("\\","\\\\").Replace("\r\n","\n").Replace("\r","\n").Replace("\n","\\n").Replace(";","\\;").Replace(",","\\,");}
+    static void Add(StringBuilder sb,string property,string value)
+    {if(!String.IsNullOrWhiteSpace(value))sb.Append(property).Append(':').Append(Escape(value)).Append("\r\n");}
+    public string Payload()
+    {
+        if(String.IsNullOrWhiteSpace(DisplayName))return "";
+        StringBuilder sb=new StringBuilder("BEGIN:VCARD\r\nVERSION:3.0\r\n");
+        sb.Append("N:").Append(Escape(Last)).Append(';').Append(Escape(First)).Append(";;;\r\n");
+        Add(sb,"FN",DisplayName);Add(sb,"ORG",Company);Add(sb,"TITLE",Job);
+        Add(sb,"TEL;TYPE=CELL",Phone);Add(sb,"EMAIL;TYPE=INTERNET",Email);
+        if(!String.IsNullOrWhiteSpace(Website))
+        {
+            string url=Website.Trim().Replace("\r","").Replace("\n","");
+            if(url.IndexOf("://",StringComparison.Ordinal)<0)url="https://"+url;
+            sb.Append("URL:").Append(url).Append("\r\n");
+        }
+        if(!String.IsNullOrWhiteSpace(Address))sb.Append("ADR;TYPE=WORK:;;").Append(Escape(Address)).Append(";;;;\r\n");
+        return sb.Append("END:VCARD\r\n").ToString();
+    }
+}
+
+sealed class QrContactDialog : Form
+{
+    readonly TextBox[] fields=new TextBox[8];
+    public QrContact Contact {get;private set;}
+    public QrContactDialog(QrContact contact,Color paper,Color ink,Font font)
+    {
+        Text="Контактная визитка";StartPosition=FormStartPosition.CenterParent;
+        FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=MinimizeBox=false;ShowInTaskbar=false;
+        BackColor=paper;ForeColor=ink;Font=font;
+        int h=Math.Max(30,TextRenderer.MeasureText("M",font).Height+13);
+        int w=Math.Max(420,TextRenderer.MeasureText("Организация",font).Width*3+100);
+        ClientSize=new Size(w,8*(h+6)+h+32);
+        string[] labels={"Имя","Фамилия","Организация","Должность","Телефон","E-mail","Сайт","Адрес"};
+        string[] values={contact.First,contact.Last,contact.Company,contact.Job,contact.Phone,contact.Email,contact.Website,contact.Address};
+        int labelWidth=Math.Max(110,TextRenderer.MeasureText("Организация",font).Width+15);
+        for(int i=0;i<fields.Length;i++)
+        {
+            int y=12+i*(h+6);
+            Label label=new Label{Text=labels[i],Bounds=new Rectangle(12,y,labelWidth,h),TextAlign=ContentAlignment.MiddleLeft,ForeColor=ink};
+            Panel frame=new Panel{Bounds=new Rectangle(12+labelWidth,y,w-labelWidth-24,h),BackColor=paper};
+            frame.Paint+=delegate(object sender,PaintEventArgs e)
+            {
+                Panel p=(Panel)sender;e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+                using(GraphicsPath path=PickerRoundButton.Shape(new Rectangle(1,1,p.Width-2,p.Height-2),6))
+                using(Pen pen=new Pen(ink,1f))e.Graphics.DrawPath(pen,path);
+            };
+            TextBox box=new TextBox{Text=values[i]??"",BorderStyle=BorderStyle.None,BackColor=paper,ForeColor=ink,Font=font,AccessibleName=labels[i],MaxLength=250};
+            box.Bounds=new Rectangle(7,Math.Max(2,(h-box.PreferredHeight)/2),frame.Width-14,box.PreferredHeight);
+            fields[i]=box;frame.Controls.Add(box);Controls.Add(label);Controls.Add(frame);
+        }
+        int by=12+8*(h+6),bw=(w-30)/2;
+        Button cancel=new PickerRoundButton(true){Text="Отмена",Bounds=new Rectangle(12,by,bw,h),BackColor=paper,ForeColor=ink};
+        Button ok=new PickerRoundButton(true){Text="Готово",Bounds=new Rectangle(18+bw,by,bw,h),BackColor=paper,ForeColor=ink};
+        foreach(Button b in new Button[]{ok,cancel}){b.FlatStyle=FlatStyle.Flat;b.UseVisualStyleBackColor=false;b.Cursor=Cursors.Hand;Controls.Add(b);}
+        cancel.DialogResult=DialogResult.Cancel;CancelButton=cancel;AcceptButton=ok;
+        ok.Click+=delegate
+        {
+            QrContact result=new QrContact{First=fields[0].Text,Last=fields[1].Text,Company=fields[2].Text,Job=fields[3].Text,Phone=fields[4].Text,Email=fields[5].Text,Website=fields[6].Text,Address=fields[7].Text};
+            if(String.IsNullOrWhiteSpace(result.DisplayName)){MessageBox.Show(this,"Введите имя или организацию.","Визитка");return;}
+            Contact=result;DialogResult=DialogResult.OK;Close();
+        };
+    }
+}
+
+sealed class QrLogoSlider : Control
+{
+    int value=14;
+    public event EventHandler ValueChanged;
+    public QrLogoSlider()
+    {
+        AccessibleName="Размер логотипа, проценты от матрицы";TabStop=true;Cursor=Cursors.Hand;
+        SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.Selectable,true);
+    }
+    public int Value
+    {
+        get{return value;}
+        set{int v=Math.Max(8,Math.Min(25,value));if(v==this.value)return;this.value=v;Invalidate();if(ValueChanged!=null)ValueChanged(this,EventArgs.Empty);}
+    }
+    void FromX(int x){Value=8+(int)Math.Round(17.0*(x-9)/Math.Max(1,Width-18));}
+    protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);if(e.Button==MouseButtons.Left){Focus();Capture=true;FromX(e.X);}}
+    protected override void OnMouseMove(MouseEventArgs e){base.OnMouseMove(e);if(Capture&&e.Button==MouseButtons.Left)FromX(e.X);}
+    protected override void OnMouseUp(MouseEventArgs e){base.OnMouseUp(e);Capture=false;}
+    protected override bool IsInputKey(Keys key){return key==Keys.Left||key==Keys.Right||base.IsInputKey(key);}
+    protected override void OnKeyDown(KeyEventArgs e){if(e.KeyCode==Keys.Left||e.KeyCode==Keys.Right){Value+=e.KeyCode==Keys.Left?-1:1;e.Handled=true;}base.OnKeyDown(e);}
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g=e.Graphics;g.Clear(BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;
+        int y=Height/2,x=9+(int)Math.Round((Width-18)*(Value-8)/17.0);
+        using(Pen p=new Pen(Color.FromArgb(95,ForeColor),2f)){p.StartCap=p.EndCap=LineCap.Round;g.DrawLine(p,9,y,Width-9,y);}
+        using(Pen p=new Pen(ForeColor,2f)){p.StartCap=p.EndCap=LineCap.Round;g.DrawLine(p,9,y,x,y);}
+        using(SolidBrush b=new SolidBrush(BackColor))g.FillEllipse(b,x-5,y-5,10,10);
+        using(Pen p=new Pen(ForeColor,1.5f))g.DrawEllipse(p,x-5,y-5,10,10);
+        if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,ClientRectangle);
+    }
+}
+
 sealed class QrDesign
 {
     readonly bool[,] matrix, protect;
     readonly SheetData data;
     public readonly int Modules, Units;
+    public readonly string Payload;
     readonly Color ink, paper;
     public QrDesign(SheetData d)
     {
         data=d;
-        if(String.IsNullOrEmpty(d.QrText))throw new ArgumentException("Введите текст или ссылку");
+        Payload=d.QrVCard?(d.QrContactData==null?"":d.QrContactData.Payload()):(d.QrText??"");
+        if(String.IsNullOrEmpty(Payload))throw new ArgumentException("Введите данные");
         var hints=new Dictionary<ZXing.EncodeHintType,object>();
         hints[ZXing.EncodeHintType.CHARACTER_SET]="UTF-8";
         hints[ZXing.EncodeHintType.ERROR_CORRECTION]=ZXing.QrCode.Internal.ErrorCorrectionLevel.H;
         hints[ZXing.EncodeHintType.MARGIN]=0;
-        var bits=new ZXing.QrCode.QRCodeWriter().encode(d.QrText,ZXing.BarcodeFormat.QR_CODE,0,0,hints);
+        var bits=new ZXing.QrCode.QRCodeWriter().encode(Payload,ZXing.BarcodeFormat.QR_CODE,0,0,hints);
         Modules=bits.Width;
         matrix=new bool[Modules,Modules];protect=new bool[Modules,Modules];
         for(int y=0;y<Modules;y++)for(int x=0;x<Modules;x++)
@@ -66,7 +173,23 @@ sealed class QrDesign
     static string Hex(Color c){return String.Format(CultureInfo.InvariantCulture,"#{0:X2}{1:X2}{2:X2}",c.R,c.G,c.B);}
     static string Num(double n){return n.ToString("0.####",CultureInfo.InvariantCulture);}
     bool Dot(int x,int y){return data.QrRound&&!protect[x,y];}
-    int LogoUnits {get{return Math.Max(3,Modules/7);}}
+    double LogoUnits {get{return Math.Max(1.6,Modules*Math.Max(8,Math.Min(25,data.QrLogoPercent))/100.0);}}
+    // Artwork only: keep a full five-module clear square around the actual QR data.
+    IEnumerable<Point> Decoration()
+    {
+        if(!data.QrRound)yield break;
+        double radius=Units/2.0-1.0,center=(Modules-1)/2.0;
+        int span=Units;
+        for(int y=-span;y<Modules+span;y++)for(int x=-span;x<Modules+span;x++)
+        {
+            if(x>=-5&&x<Modules+5&&y>=-5&&y<Modules+5)continue;
+            double dx=x-center,dy=y-center,dist=Math.Sqrt(dx*dx+dy*dy);
+            if(dist>radius-.43)continue;
+            // Deliberately non-data circular mosaic, dense near the edge; no square locators.
+            int hash=unchecked((x+847)*73856093^(y+931)*19349663)&0x7fffffff;
+            if(dist>radius-1.65||hash%100<48)yield return new Point(x,y);
+        }
+    }
     Bitmap LoadLogo()
     {
         if(String.IsNullOrEmpty(data.QrLogo))return null;
@@ -101,9 +224,18 @@ sealed class QrDesign
                 {g.SmoothingMode=SmoothingMode.AntiAlias;g.FillEllipse(fore,px+step*.015f,py+step*.015f,step*.97f,step*.97f);}
                 else {g.SmoothingMode=SmoothingMode.None;g.FillRectangle(fore,px,py,step,step);}
             }
+            if(data.QrRound)
+            {
+                g.SmoothingMode=SmoothingMode.AntiAlias;
+                foreach(Point dot in Decoration())
+                {
+                    float x=start+dot.X*step,y=start+dot.Y*step;
+                    g.FillEllipse(fore,x+step*.055f,y+step*.055f,step*.89f,step*.89f);
+                }
+            }
             using(Bitmap logo=LoadLogo())if(logo!=null)
             {
-                int n=LogoUnits*step, pos=(pixels-n)/2;
+                float n=(float)(LogoUnits*step), pos=(pixels-n)/2;
                 g.SmoothingMode=SmoothingMode.None;
                 using(SolidBrush baseColor=new SolidBrush(data.QrTransparent?Color.White:paper))
                     g.FillRectangle(baseColor,pos-step,pos-step,n+2*step,n+2*step);
@@ -130,6 +262,8 @@ sealed class QrDesign
             if(Dot(x,y))sb.Append("<circle cx=\"").Append(Num(px+.5)).Append("\" cy=\"").Append(Num(py+.5)).Append("\" r=\"0.485\"/>\n");
             else sb.Append("<rect x=\"").Append(Num(px)).Append("\" y=\"").Append(Num(py)).Append("\" width=\"1\" height=\"1\"/>\n");
         }
+        foreach(Point dot in Decoration())
+            sb.Append("<circle cx=\"").Append(Num(start+dot.X+.5)).Append("\" cy=\"").Append(Num(start+dot.Y+.5)).Append("\" r=\"0.445\"/>\n");
         sb.Append("</g>\n");
         using(Bitmap logo=LoadLogo())if(logo!=null)
         {
@@ -178,6 +312,21 @@ sealed class QrDesign
             QrDesign logoDesign=new QrDesign(d);
             using(Bitmap b=logoDesign.Render(600))if(!Verify(b,d.QrText))throw new InvalidOperationException("QR did not decode at logo");
             if(!logoDesign.Svg(1200).Contains("data:image/png;base64,"))throw new InvalidOperationException("Logo missing in SVG");
+            stage="logo size";d.QrLogoPercent=10;
+            string smallLogo=new QrDesign(d).Svg(1200);d.QrLogoPercent=20;
+            if(smallLogo==new QrDesign(d).Svg(1200))throw new InvalidOperationException("Logo size unchanged");
+            stage="short circular with logo";d.QrText="aidaprint.ru";d.QrRound=true;d.QrLogoPercent=14;
+            QrDesign shortLogo=new QrDesign(d);
+            using(Bitmap b=shortLogo.Render(600))if(!Verify(b,shortLogo.Payload))throw new InvalidOperationException("Circular QR with logo did not decode");
+            stage="short circular";d.QrLogo="";
+            QrDesign shortDesign=new QrDesign(d);
+            using(Bitmap b=shortDesign.Render(600))if(!Verify(b,shortDesign.Payload))throw new InvalidOperationException("Circular QR did not decode");
+            if(!shortDesign.Svg(1200).Contains("r=\"0.445\""))throw new InvalidOperationException("Decoration missing");
+            stage="vCard";d.QrVCard=true;d.QrRound=false;
+            d.QrContactData=new QrContact{First="Никита",Last="Паздников",Company="Айда, Принт",Phone="+79990000000",Email="example@example.org",Website="aidaprint.ru",Address="Новосибирск; офис"};
+            QrDesign contactDesign=new QrDesign(d);
+            using(Bitmap b=contactDesign.Render(840))if(!Verify(b,contactDesign.Payload))throw new InvalidOperationException("vCard did not decode");
+            if(!contactDesign.Payload.Contains("BEGIN:VCARD\r\nVERSION:3.0")||!contactDesign.Payload.Contains("ORG:Айда\\, Принт")||!contactDesign.Payload.Contains("URL:https://aidaprint.ru"))throw new InvalidOperationException("Bad vCard payload");
             return true;
         }
         catch(Exception ex)
@@ -222,7 +371,9 @@ public sealed class QrPane : Panel
     readonly Button square=new PickerRoundButton(true), round=new PickerRoundButton(true),
         fg=new PickerRoundButton(true),bg=new PickerRoundButton(true),trans=new PickerRoundButton(true),
         logo=new PickerRoundButton(true),png=new PickerRoundButton(true),svg=new PickerRoundButton(true);
-    readonly Label status=new Label(),px=new Label();
+    readonly Button textMode=new PickerRoundButton(true),cardMode=new PickerRoundButton(true),editCard=new PickerRoundButton(true);
+    readonly Label status=new Label(),px=new Label(),contactInfo=new Label(),logoSize=new Label();
+    readonly QrLogoSlider logoSlider=new QrLogoSlider();
     readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
     readonly ToolTip hint=new ToolTip();
     Color ink,paper;
@@ -231,11 +382,16 @@ public sealed class QrPane : Panel
     public QrPane(SheetData d,Action save)
     {
         data=d;changed=save;loading=true;
-        input.Multiline=true;input.WordWrap=true;input.ScrollBars=ScrollBars.Vertical;input.BorderStyle=BorderStyle.None;
+        if(data.QrContactData==null)data.QrContactData=new QrContact();
+        data.QrLogoPercent=Math.Max(8,Math.Min(25,data.QrLogoPercent));logoSlider.Value=data.QrLogoPercent;
+        input.Multiline=true;input.WordWrap=true;input.ScrollBars=ScrollBars.None;input.BorderStyle=BorderStyle.None;
         input.AccessibleName="Текст или ссылка";input.MaxLength=4096;input.Text=d.QrText??"";
         size.BorderStyle=BorderStyle.None;size.TextAlign=HorizontalAlignment.Right;size.MaxLength=4;size.Text=Math.Max(128,Math.Min(8192,d.QrPixels)).ToString();
         size.AccessibleName="Размер PNG в пикселях";px.Text="px";px.TextAlign=ContentAlignment.MiddleLeft;
-        field.Controls.Add(input);
+        textMode.Text="Текст / ссылка";cardMode.Text="Визитка";editCard.Text="Изменить";
+        contactInfo.AutoEllipsis=true;contactInfo.TextAlign=ContentAlignment.MiddleLeft;
+        logoSize.TextAlign=ContentAlignment.MiddleLeft;
+        field.Controls.AddRange(new Control[]{input,contactInfo,editCard});
         field.Paint+=delegate(object sender,PaintEventArgs e)
         {
             if(field.Width<3||field.Height<3)return;e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
@@ -244,16 +400,26 @@ public sealed class QrPane : Panel
         };
         square.Text="Квадрат";round.Text="Круг";fg.Text="Цвет кода";bg.Text="Фон";trans.Text="Прозрачный";logo.Text="Лого";
         png.Text="PNG";svg.Text="SVG";status.AutoEllipsis=true;status.TextAlign=ContentAlignment.MiddleCenter;
-        foreach(Button b in new Button[]{square,round,fg,bg,trans,logo,png,svg})
+        foreach(Button b in new Button[]{square,round,fg,bg,trans,logo,png,svg,textMode,cardMode,editCard})
         {b.FlatStyle=FlatStyle.Flat;b.UseVisualStyleBackColor=false;b.Cursor=Cursors.Hand;}
-        Controls.AddRange(new Control[]{field,square,round,fg,bg,trans,logo,preview,status,size,px,png,svg});
+        Controls.AddRange(new Control[]{textMode,cardMode,field,square,round,fg,bg,trans,logo,logoSize,logoSlider,preview,status,size,px,png,svg});
         hint.SetToolTip(input,"Текст или ссылка для QR-кода");
         hint.SetToolTip(fg,"Цвет модулей QR-кода");hint.SetToolTip(bg,"Цвет фона");
         hint.SetToolTip(trans,"Включить или отключить прозрачный фон");
-        hint.SetToolTip(logo,"Добавить логотип, правый щелчок — удалить");
+        hint.SetToolTip(logo,"Добавить или убрать логотип");
+        hint.SetToolTip(logoSlider,"Размер логотипа: 8–25% ширины матрицы QR");
+        hint.SetToolTip(cardMode,"Создать контактную визитку vCard");
         hint.SetToolTip(size,"Размер PNG от 128 до 8192 пикселей (300 dpi)");
         hint.SetToolTip(png,"Сохранить PNG");hint.SetToolTip(svg,"Сохранить векторный SVG");
         input.TextChanged+=delegate{data.QrText=input.Text;Changed();};
+        textMode.Click+=delegate{data.QrVCard=false;Changed();FocusInput();};
+        cardMode.Click+=delegate
+        {
+            if(data.QrVCard||String.IsNullOrWhiteSpace(data.QrContactData.DisplayName))EditContact();
+            else {data.QrVCard=true;Changed();}
+        };
+        editCard.Click+=delegate{EditContact();};
+        logoSlider.ValueChanged+=delegate{data.QrLogoPercent=logoSlider.Value;Changed();};
         size.TextChanged+=delegate{int p;if(Int32.TryParse(size.Text,out p)&&p>=128&&p<=8192){data.QrPixels=p;if(!loading)changed();}};
         square.Click+=delegate{data.QrRound=false;Changed();};
         round.Click+=delegate{data.QrRound=true;Changed();};
@@ -268,18 +434,26 @@ public sealed class QrPane : Panel
         loading=false;ApplyStyle(BackColor,ForeColor,Font);Generate();
     }
     int H{get{return Math.Max(26,TextRenderer.MeasureText("M",Font).Height+8);}}
-    public Size MinimumLeafSize{get{return new Size(Math.Max(310,TextRenderer.MeasureText("Прозрачный",Font).Width*2+42),Math.Max(400,H*8+155));}}
-    public void FocusInput(){input.Focus();input.SelectionStart=input.TextLength;}
+    public Size MinimumLeafSize{get{return new Size(Math.Max(310,TextRenderer.MeasureText("Прозрачный",Font).Width*2+42),Math.Max(450,H*10+150));}}
+    public void FocusInput(){if(data.QrVCard)editCard.Focus();else{input.Focus();input.SelectionStart=input.TextLength;}}
     static Color Mix(Color a,Color b){return Color.FromArgb((a.R*4+b.R)/5,(a.G*4+b.G)/5,(a.B*4+b.B)/5);}
     public void ApplyStyle(Color background,Color foreground,Font font)
     {
         paper=background;ink=foreground;BackColor=paper;ForeColor=ink;Font=font;
         foreach(Control c in Controls){c.BackColor=paper;c.ForeColor=ink;c.Font=font;}
-        input.BackColor=paper;input.ForeColor=ink;input.Font=font;
+        foreach(Control item in field.Controls){item.BackColor=paper;item.ForeColor=ink;item.Font=font;}
         RefreshStyle();Arrange();
     }
     void RefreshStyle()
     {
+        textMode.BackColor=data.QrVCard?paper:Mix(paper,ink);
+        cardMode.BackColor=data.QrVCard?Mix(paper,ink):paper;
+        input.Visible=!data.QrVCard;contactInfo.Visible=editCard.Visible=data.QrVCard;
+        QrContact contact=data.QrContactData;
+        contactInfo.Text=String.IsNullOrWhiteSpace(contact.DisplayName)?"Контакт не заполнен":contact.DisplayName+
+            (String.IsNullOrWhiteSpace(contact.Phone)?"":"\r\n"+contact.Phone);
+        logoSize.Text="Лого "+data.QrLogoPercent+"%";
+        logoSize.Visible=logoSlider.Visible=!String.IsNullOrEmpty(data.QrLogo);
         square.BackColor=data.QrRound?paper:Mix(paper,ink);round.BackColor=data.QrRound?Mix(paper,ink):paper;
         trans.BackColor=data.QrTransparent?Mix(paper,ink):paper;
         logo.Text=String.IsNullOrEmpty(data.QrLogo)?"Лого":"Убрать лого";
@@ -294,12 +468,22 @@ public sealed class QrPane : Panel
     {
         int h=H,w=Math.Max(1,ClientSize.Width-8),x=4,y=4,gap=5;
         int a=(w-gap)/2;
+        textMode.Bounds=new Rectangle(x,y,a,h);cardMode.Bounds=new Rectangle(x+a+gap,y,w-a-gap,h);
+        y+=h+gap;
         field.Bounds=new Rectangle(x,y,w,h*2+4);input.Bounds=new Rectangle(7,5,Math.Max(1,field.Width-14),Math.Max(1,field.Height-10));
+        int editWidth=Math.Min(field.Width/2,Math.Max(86,TextRenderer.MeasureText(editCard.Text,Font).Width+15));
+        contactInfo.Bounds=new Rectangle(7,3,Math.Max(1,field.Width-editWidth-15),field.Height-6);
+        editCard.Bounds=new Rectangle(field.Width-editWidth-5,(field.Height-h)/2,editWidth,h);
         y=field.Bottom+gap;square.Bounds=new Rectangle(x,y,a,h);round.Bounds=new Rectangle(x+a+gap,y,w-a-gap,h);
         y+=h+gap;fg.Bounds=new Rectangle(x,y,a,h);bg.Bounds=new Rectangle(x+a+gap,y,w-a-gap,h);
         y+=h+gap;trans.Bounds=new Rectangle(x,y,a,h);logo.Bounds=new Rectangle(x+a+gap,y,w-a-gap,h);
+        if(!String.IsNullOrEmpty(data.QrLogo))
+        {
+            y+=h+gap;int lw=Math.Max(83,TextRenderer.MeasureText("Лого 25%",Font).Width+4);
+            logoSize.Bounds=new Rectangle(x,y,lw,h);logoSlider.Bounds=new Rectangle(x+lw+5,y,Math.Max(20,w-lw-5),h);
+        }
         int bottom=ClientSize.Height-4;
-        int exportY=Math.Max(y+h+gap,bottom-h);
+        int exportY=Math.Max(y+h+gap+h+60,bottom-h);
         int sizeWidth=Math.Max(45,TextRenderer.MeasureText("8192",Font).Width+6),pxWidth=TextRenderer.MeasureText("px",Font).Width+3;
         size.Bounds=new Rectangle(x,exportY+(h-size.PreferredHeight)/2,sizeWidth,size.PreferredHeight);px.Bounds=new Rectangle(size.Right+2,exportY,pxWidth,h);
         int bx=px.Right+gap,remaining=Math.Max(2,x+w-bx),bw=(remaining-gap)/2;
@@ -309,8 +493,16 @@ public sealed class QrPane : Panel
     }
     void Changed()
     {
-        if(loading)return;changed();RefreshStyle();
+        if(loading)return;changed();RefreshStyle();Arrange();
         timer.Stop();timer.Start();valid=false;status.Text="";png.Enabled=svg.Enabled=false;
+    }
+    void EditContact()
+    {
+        using(QrContactDialog dialog=new QrContactDialog(data.QrContactData,paper,ink,Font))
+        {
+            if(dialog.ShowDialog(FindForm())!=DialogResult.OK)return;
+            data.QrContactData=dialog.Contact;data.QrVCard=true;Changed();
+        }
     }
     void Pick(bool background)
     {
@@ -348,12 +540,12 @@ public sealed class QrPane : Panel
     void Generate()
     {
         valid=false;design=null;png.Enabled=svg.Enabled=false;
-        if(String.IsNullOrEmpty(data.QrText)){preview.SetImage(null);status.Text="Введите текст или ссылку";return;}
+        if(data.QrVCard?String.IsNullOrWhiteSpace(data.QrContactData.DisplayName):String.IsNullOrEmpty(data.QrText)){preview.SetImage(null);status.Text=data.QrVCard?"Заполните визитку":"Введите текст или ссылку";return;}
         try
         {
             design=new QrDesign(data);Bitmap b=design.Render(Math.Max(480,design.Units*6));
-            valid=QrDesign.Verify(b,data.QrText);preview.SetImage(b);
-            status.Text=valid?(data.QrTransparent?"✓ На белом фоне":"✓ Код считывается"):"Не считывается — измените оформление";
+            valid=QrDesign.Verify(b,design.Payload);preview.SetImage(b);
+            status.Text=valid?(data.QrTransparent?"✓ На белом фоне":"✓ Код считывается"):(String.IsNullOrEmpty(data.QrLogo)?"Не считывается — измените оформление":"Не считывается — уменьшите лого");
             png.Enabled=svg.Enabled=valid;
         }
         catch{preview.SetImage(null);status.Text="Не удалось создать QR — проверьте текст";}
@@ -379,7 +571,7 @@ public sealed class QrPane : Panel
                 if(vector)File.WriteAllText(dialog.FileName,design.Svg(pixels),new UTF8Encoding(false));
                 else using(Bitmap b=design.Render(pixels))
                 {
-                    if(!QrDesign.Verify(b,data.QrText)){MessageBox.Show(FindForm(),"Код в этом размере не считывается. Увеличьте размер.","QR");return;}
+                    if(!QrDesign.Verify(b,design.Payload)){MessageBox.Show(FindForm(),"Код в этом размере не считывается. Увеличьте размер.","QR");return;}
                     b.Save(dialog.FileName,ImageFormat.Png);
                 }
                 status.Text="Сохранено";
@@ -390,7 +582,7 @@ public sealed class QrPane : Panel
     public void CopyImage()
     {
         int pixels;if(!Ready(out pixels))return;
-        try{using(Bitmap b=design.Render(pixels)){if(!QrDesign.Verify(b,data.QrText))return;Clipboard.SetImage(b);}status.Text="QR скопирован";}
+        try{using(Bitmap b=design.Render(pixels)){if(!QrDesign.Verify(b,design.Payload))return;Clipboard.SetImage(b);}status.Text="QR скопирован";}
         catch(Exception e){MessageBox.Show(FindForm(),e.Message,"QR");}
     }
     public void ShowLicense()

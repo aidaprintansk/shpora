@@ -47,6 +47,9 @@ public class SheetData
     public bool QrRound = false, QrTransparent = false;
     public int QrInk = unchecked((int)0xFF000000), QrPaper = unchecked((int)0xFFFFFFFF), QrPixels = 1200;
     public string QrLogo = "";
+    public int QrLogoPercent = 14;
+    public bool QrVCard = false;
+    public QrContact QrContactData = new QrContact();
     public string ChecklistTitle = "Чек-лист";
     public List<ChecklistTask> ChecklistTasks = new List<ChecklistTask>();
     public bool MoveChecklistTask(ChecklistTask task, int direction)
@@ -667,7 +670,7 @@ public class Sheet : Form
             if (d.IsCalculator) caption = "Калькулятор: " + (String.IsNullOrWhiteSpace(d.Text) ? "новый" : d.Text);
             if (d.IsPicker) caption = "Picker: " + PickerPane.HexCode(Color.FromArgb(d.PickedColor));
             if (d.IsDoom) caption = "DOOM — запуск игры";
-            if (d.IsQr) caption = "QR: " + (String.IsNullOrWhiteSpace(d.QrText) ? "пустой" : d.QrText.Replace("\r"," ").Replace("\n"," "));
+            if (d.IsQr) caption = "QR: " + (d.QrVCard && d.QrContactData!=null ? d.QrContactData.DisplayName : (String.IsNullOrWhiteSpace(d.QrText) ? "пустой" : d.QrText.Replace("\r"," ").Replace("\n"," ")));
             if (d.IsChecklist) caption = "Чек-лист: " + (String.IsNullOrWhiteSpace(d.ChecklistTitle) ? "без названия" : d.ChecklistTitle);
             if (caption.Length > 38) caption = caption.Substring(0, 38) + "...";
             restore.DropDownItems.Add(caption, null, delegate { manager.Open(item); });
@@ -2539,7 +2542,7 @@ static class Program
         if(!firstList.MoveChecklistTask(t2,-1)||firstList.MoveChecklistTask(t2,-1)||secondList.ChecklistTasks.Count!=1)return 15;
         if(!ChecklistPane.VerifyLayout(firstList))return 16;
         source.Add(firstList);source.Add(secondList);
-        source.Add(new SheetData { IsQr=true, QrText="https://aidaprint.ru/", QrRound=true, QrTransparent=true, QrPixels=2400, QrInk=Color.DarkGreen.ToArgb() });
+        source.Add(new SheetData { IsQr=true, QrText="https://aidaprint.ru/", QrRound=true, QrTransparent=true, QrPixels=2400, QrInk=Color.DarkGreen.ToArgb(), QrVCard=true, QrLogoPercent=19, QrContactData=new QrContact{First="Никита",Last="Паздников",Phone="+79990000000"} });
         if (!QrDesign.SelfTest()) return 17;
         if (!DoomBundle.VerifyResources()) return 13;
         if (!DoomPane.VerifyLayout()) return 14;
@@ -2551,7 +2554,7 @@ static class Program
             SheetStorage.Write(stream, source);
             stream.Position = 0;
             List<SheetData> result = (List<SheetData>)serializer.Deserialize(stream);
-            return result.Count == 7 && result[6].IsQr && result[6].QrText=="https://aidaprint.ru/" && result[6].QrRound && result[6].QrTransparent && result[6].QrPixels==2400 && result[6].QrInk==Color.DarkGreen.ToArgb() && result[4].IsChecklist && result[4].ChecklistTitle=="Заказы" &&
+            return result.Count == 7 && result[6].IsQr && result[6].QrText=="https://aidaprint.ru/" && result[6].QrRound && result[6].QrTransparent && result[6].QrPixels==2400 && result[6].QrInk==Color.DarkGreen.ToArgb() && result[6].QrVCard && result[6].QrLogoPercent==19 && result[6].QrContactData.First=="Никита" && result[6].QrContactData.Phone=="+79990000000" && result[4].IsChecklist && result[4].ChecklistTitle=="Заказы" &&
                 result[4].ChecklistTasks.Count==2 && result[4].ChecklistTasks[0].Text=="Печать" && !result[4].ChecklistTasks[0].Done &&
                 result[4].ChecklistTasks[1].Text=="Макет" && result[4].ChecklistTasks[1].Done &&
                 result[5].IsChecklist && result[5].ChecklistTitle=="Дом" && result[5].ChecklistTasks.Count==1 &&
