@@ -2,7 +2,7 @@ name: Build and release Shpora
 
 on:
   push:
-    branches: [main, ui/modern-menu-1.6.2]
+    branches: [main, ui/modern-menu-1.6.2, ui/update-dialog-1.6.5]
   workflow_dispatch:
 
 permissions:
