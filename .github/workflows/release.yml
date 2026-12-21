@@ -2,7 +2,7 @@ name: Build and release Shpora
 
 on:
   push:
-    branches: [main, ui/modern-menu-1.6.2, ui/update-dialog-1.6.5]
+    branches: [main, ui/modern-menu-1.6.2, ui/update-dialog-1.6.5, ui/minimal-navigation-1.6.6]
   workflow_dispatch:
 
 permissions:
@@ -39,6 +39,13 @@ jobs:
         with:
           name: shpora-update-previews
           path: build/menu-previews/*-update-*.png
+          if-no-files-found: error
+      - name: Navigation previews
+        if: github.ref == 'refs/heads/ui/minimal-navigation-1.6.6'
+        uses: actions/upload-artifact@v4
+        with:
+          name: shpora-navigation-previews
+          path: build/menu-previews/*.png
           if-no-files-found: error
       - name: Publish new version
         if: github.ref == 'refs/heads/main'

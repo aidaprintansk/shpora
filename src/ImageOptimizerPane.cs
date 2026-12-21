@@ -673,7 +673,7 @@ public sealed class ImageOptimizerPane : Panel
         using(Label label=new Label{Text="0 — исходный размер (в пикселях)",Bounds=new Rectangle(12,9,286,25),ForeColor=ForeColor})
         using(TextBox field=new TextBox{Text=data.ImageMaxSide.ToString(),Bounds=new Rectangle(12,35,286,26),BackColor=BackColor,ForeColor=ForeColor,BorderStyle=BorderStyle.FixedSingle})
         using(ImageOption ok=new ImageOption{Text="Готово",Bounds=new Rectangle(90,70,130,30),BackColor=BackColor,ForeColor=ForeColor})
-        {ok.Click+=delegate{int n;if(!Int32.TryParse(field.Text,out n)||n<0||n>24000){MessageBox.Show(dialog,"Укажите число от 0 до 24000.");return;}data.ImageMaxSide=n;SettingsChanged();dialog.DialogResult=DialogResult.OK;};dialog.Controls.Add(label);dialog.Controls.Add(field);dialog.Controls.Add(ok);dialog.AcceptButton=ok;dialog.ShowDialog(FindForm());}
+        {ok.Click+=delegate{int n;if(!Int32.TryParse(field.Text,out n)||n<0||n>24000){MessageBox.Show(dialog,"Укажите число от 0 до 24000.");return;}data.ImageMaxSide=n;SettingsChanged();dialog.DialogResult=DialogResult.OK;};dialog.Controls.Add(label);dialog.Controls.Add(field);dialog.Controls.Add(ok);dialog.AcceptButton=ok;MinimalDialogChrome.Attach(dialog);dialog.ShowDialog(FindForm());}
     }
     void ProcessFiles()
     {

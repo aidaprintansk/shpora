@@ -97,6 +97,7 @@ sealed class QrContactDialog : Form
             if(String.IsNullOrWhiteSpace(result.DisplayName)){MessageBox.Show(this,"Введите имя или организацию.","Визитка");return;}
             Contact=result;DialogResult=DialogResult.OK;Close();
         };
+        MinimalDialogChrome.Attach(this);
     }
 }
 
@@ -421,10 +422,10 @@ sealed class QrDesign
             using(safeImage)if(safe.Quiet!=4||!safeOk)throw new InvalidOperationException("Standard quiet zone failed");
             d.QrWideMargin=false;
             stage="vCard";d.QrVCard=true;d.QrRound=false;d.QrDotMode=0;
-            d.QrContactData=new QrContact{First="Никита",Last="Паздников",Company="Айда, Принт",Phone="+79990000000",Email="example@example.org",Website="aidaprint.ru",Address="Новосибирск; офис"};
+            d.QrContactData=new QrContact{First="Тест",Last="Контакт",Company="Тест, Печать",Phone="000",Email="test@example.invalid",Website="example.test",Address="Город; офис"};
             QrDesign contactDesign=new QrDesign(d);
             using(Bitmap b=contactDesign.Render(840))if(!Verify(b,contactDesign.Payload))throw new InvalidOperationException("vCard did not decode");
-            if(!contactDesign.Payload.Contains("BEGIN:VCARD\r\nVERSION:3.0")||!contactDesign.Payload.Contains("ORG:Айда\\, Принт")||!contactDesign.Payload.Contains("URL:https://aidaprint.ru"))throw new InvalidOperationException("Bad vCard payload");
+            if(!contactDesign.Payload.Contains("BEGIN:VCARD\r\nVERSION:3.0")||!contactDesign.Payload.Contains("ORG:Тест\\, Печать")||!contactDesign.Payload.Contains("URL:https://example.test"))throw new InvalidOperationException("Bad vCard payload");
             stage="resize preview";if(!QrPreview.VerifyResize())throw new InvalidOperationException("Preview redraw geometry failed");
             return true;
         }

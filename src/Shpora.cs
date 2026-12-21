@@ -453,68 +453,6 @@ public class SheetManager : ApplicationContext
     }
 }
 
-// Paint our own small glyphs rather than relying on font metrics or themes.
-sealed class NoteButton : Button
-{
-    readonly bool isMinimize;
-    bool hovered;
-
-    public NoteButton(bool minimize)
-    {
-        isMinimize = minimize;
-        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
-                 ControlStyles.OptimizedDoubleBuffer, true);
-        FlatStyle = FlatStyle.Flat;
-        FlatAppearance.BorderSize = 0;
-        UseVisualStyleBackColor = false;
-        TabStop = false;
-        Cursor = Cursors.Hand;
-        Text = "";
-        AccessibleName = minimize ? "Свернуть листок" : "Параметры";
-    }
-
-    protected override void OnMouseEnter(EventArgs e)
-    {
-        base.OnMouseEnter(e);
-        hovered = true;
-        Invalidate();
-    }
-
-    protected override void OnMouseLeave(EventArgs e)
-    {
-        base.OnMouseLeave(e);
-        hovered = false;
-        Invalidate();
-    }
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        Graphics g = e.Graphics;
-        g.Clear(BackColor);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        if (hovered)
-        {
-            using (SolidBrush hover = new SolidBrush(Color.FromArgb(22, ForeColor)))
-                g.FillRectangle(hover, ClientRectangle);
-        }
-        float x = ClientSize.Width / 2f, y = ClientSize.Height / 2f;
-        if (isMinimize)
-        {
-            using (Pen pen = new Pen(ForeColor, 1.8f))
-            {
-                pen.StartCap = LineCap.Round;
-                pen.EndCap = LineCap.Round;
-                g.DrawLine(pen, x - 5f, y + 4f, x + 5f, y + 4f);
-            }
-        }
-        else
-        {
-            using (Pen pen = new Pen(ForeColor, 1.6f))
-                g.DrawEllipse(pen, x - 4.5f, y - 4.5f, 9f, 9f);
-        }
-    }
-}
-
 public class Sheet : Form
 {
     readonly SheetManager manager;
@@ -527,8 +465,8 @@ public class Sheet : Form
     readonly QrPane qr;
     readonly PressPane pressPane;
     readonly ImageOptimizerPane imageOptimizer;
-    readonly NoteButton button = new NoteButton(false);
-    readonly NoteButton minimize = new NoteButton(true);
+    readonly NavigationButton button = new NavigationButton(NavigationGlyph.Settings, false);
+    readonly NavigationButton minimize = new NavigationButton(NavigationGlyph.Minimize, false);
     readonly ToolTip hint = new ToolTip();
     ModernSheetMenu menu;
     DateTime menuClosedAt=DateTime.MinValue;
@@ -2207,8 +2145,9 @@ public class UpdateDialog : Form
     readonly Panel noteFrame = new Panel();
     readonly ProgressBar progress = new ProgressBar();
     readonly SheetManager manager;
-    readonly MenuTile apply, setup, portable, close;
-    readonly Font textFont, headingFont, actionFont, closeFont;
+    readonly MenuTile apply, setup, portable;
+    readonly NavigationButton close;
+    readonly Font textFont, headingFont, actionFont;
     readonly ToolTip hint = new ToolTip();
     readonly Func<ReleaseInfo> reader;
     readonly Sheet themeSource;
@@ -2249,7 +2188,6 @@ public class UpdateDialog : Form
         textFont=new Font("Segoe UI",10.5f*fontScale);
         headingFont=new Font("Segoe UI",12f*fontScale,FontStyle.Bold);
         actionFont=new Font("Segoe UI",11f*fontScale,FontStyle.Bold);
-        closeFont=new Font("Segoe UI",15f*fontScale);
         Color paper=themed?appearance.BackColor:Color.FromArgb(35,37,40);
         Color preferred=themed?appearance.MenuInk:Color.FromArgb(230,230,230);
         ModernSheetMenu.ResolvePalette(paper,preferred,out surface,out ink,out muted,out outline,out hover);
@@ -2272,7 +2210,8 @@ public class UpdateDialog : Form
         };
         title.MouseUp+=delegate{dragging=false;title.Capture=false;};
         title.MouseCaptureChanged+=delegate{if(!title.Capture)dragging=false;};
-        close=MakeTile("×",false,closeFont,delegate{if(!downloading)Close();},outline);
+        close=new NavigationButton(NavigationGlyph.Close,true,scale) {BackColor=surface,ForeColor=ink};
+        close.Click+=delegate{if(!downloading)Close();};
         close.AccessibleName="Закрыть окно обновлений";close.TabIndex=3;
         hint.SetToolTip(close,"Закрыть");
         close.SetBounds(ClientSize.Width-pad-Px(38),pad,Px(38),Px(34));
@@ -2341,7 +2280,7 @@ public class UpdateDialog : Form
     {
         if(disposing)hint.Dispose();
         base.Dispose(disposing);
-        if(disposing){textFont.Dispose();headingFont.Dispose();actionFont.Dispose();closeFont.Dispose();}
+        if(disposing){textFont.Dispose();headingFont.Dispose();actionFont.Dispose();}
     }
 
     internal bool PreviewReady {get{return !progress.Visible;}}
@@ -2353,7 +2292,7 @@ public class UpdateDialog : Form
             sheet==null?Color.FromArgb(230,230,230):sheet.MenuInk,
             out expected,out expectedInk,out expectedMuted,out expectedOutline,out expectedHover);
         if(FormBorderStyle!=FormBorderStyle.None||Region==null||BackColor.ToArgb()!=expected.ToArgb()||
-           !Screen.FromControl(this).WorkingArea.Contains(Bounds)||close.Text!="×"||!close.Enabled||close.Top>=message.Top||close.Right<ClientSize.Width-Px(20)||
+           !Screen.FromControl(this).WorkingArea.Contains(Bounds)||close.Glyph!=NavigationGlyph.Close||close.Text!="×"||!close.Enabled||close.Top>=message.Top||close.Right<ClientSize.Width-Px(20)||
            apply.Enabled!=update||setup.Enabled!=update||portable.Enabled!=update||notes.Height<Px(50)||
            noteFrame.Bottom>apply.Top||apply.Bottom>setup.Top||
            (offline&&!message.Text.Contains("Не удалось проверить"))||(update&&!message.Text.Contains("Доступно обновление")))

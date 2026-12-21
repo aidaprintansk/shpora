@@ -96,6 +96,7 @@ internal static class UiRegression
         ModernSheetMenu menu=sheet.CurrentMenu;
         if(menu==null||menu.IsDisposed||!menu.Visible||menu.PageName!=page)
             throw new IOException("Unexpected menu page: "+page);
+        if(page!="main"&&!menu.HasBackGlyph())throw new IOException("Menu back variant missing");
         if(action!=null&&!menu.ContainsAction(action))
             throw new IOException("Missing menu action: "+action);
         if(!Screen.FromControl(menu).WorkingArea.Contains(menu.Bounds))
@@ -106,6 +107,42 @@ internal static class UiRegression
         if(!sheet.CurrentMenu.ClickAction(action))throw new IOException("Menu action failed: "+action);
     }
 
+    static void CaptureForm(Form f,string path)
+    {
+        using(Bitmap bitmap=new Bitmap(f.Width,f.Height))
+        {f.DrawToBitmap(bitmap,new Rectangle(0,0,f.Width,f.Height));bitmap.Save(path,System.Drawing.Imaging.ImageFormat.Png);}
+    }
+    static void RequireSheetGlyphs(Sheet sheet)
+    {
+        NavigationButton settings=null,minimize=null;
+        foreach(Control c in sheet.Controls)
+        {
+            NavigationButton b=c as NavigationButton;
+            if(b==null)continue;
+            if(b.Glyph==NavigationGlyph.Settings)settings=b;
+            if(b.Glyph==NavigationGlyph.Minimize)minimize=b;
+        }
+        if(settings==null||minimize==null||settings.Top!=minimize.Top||settings.Left<=minimize.Left||
+            settings.Right>sheet.ClientSize.Width||settings.FlatAppearance.BorderSize!=0||minimize.FlatAppearance.BorderSize!=0)
+            throw new IOException("Note navigation geometry");
+    }
+    static void CheckDialogChrome(Form dialog,Sheet owner,string path)
+    {
+        NavigationButton close=null;
+        foreach(Control c in dialog.Controls)
+        {
+            NavigationButton b=c as NavigationButton;
+            if(b!=null&&b.Glyph==NavigationGlyph.Close)close=b;
+        }
+        if(dialog.FormBorderStyle!=FormBorderStyle.None||dialog.Region==null||close==null||close.Left<dialog.ClientSize.Width/2||
+            close.FlatAppearance.BorderSize!=0||!close.TabStop)
+            throw new IOException("Dialog navigation geometry");
+        bool captured=false;
+        dialog.Shown+=delegate{dialog.BeginInvoke((MethodInvoker)delegate{
+            CaptureForm(dialog,path);captured=true;close.PerformClick();
+        });};
+        if(dialog.ShowDialog(owner)!=DialogResult.Cancel||!captured)throw new IOException("Dialog close did not cancel");
+    }
     internal static int Run()
     {
         // This directory belongs to the CI build, never the user's notes directory.
@@ -182,6 +219,19 @@ internal static class UiRegression
                             throw new IOException("Disabled press tool reopened");
                     dark.Size=new Size(376,520);
                     dark.Refresh();
+                    RequireSheetGlyphs(note);RequireSheetGlyphs(dark);
+                    CaptureForm(note,Path.Combine(screenshots,"08-navigation-note.png"));
+                    using(QrContactDialog contact=new QrContactDialog(new QrContact{First="Тест"},note.BackColor,note.MenuInk,note.Font))
+                        CheckDialogChrome(contact,note,Path.Combine(screenshots,"09-navigation-contact.png"));
+                    using(Form sizeDialog=new Form{Text="Максимальная сторона",ClientSize=new Size(310,112),BackColor=dark.BackColor,ForeColor=dark.MenuInk})
+                    {
+                        Label content=new Label{Text="0 — исходный размер (в пикселях)",Bounds=new Rectangle(12,9,286,25)};
+                        sizeDialog.Controls.Add(content);int originalY=content.Top;
+                        MinimalDialogChrome.Attach(sizeDialog);
+                        if(content.Top<=originalY)throw new IOException("Dialog header overlapped content");
+                        CheckDialogChrome(sizeDialog,dark,Path.Combine(screenshots,"10-navigation-size.png"));
+                    }
+                    ShporaLog.Write("ui-test.navigation.pass");
                 }
                 if(tick==8) note.ShowMenuPage("main");
                 if(tick==9)
@@ -262,7 +312,7 @@ internal static class UiRegression
            !log.Contains("update.manual.check.failed") || !log.Contains("ui-test.update.startup.pass") || !log.Contains("ui-test.update.manual.pass") ||
            !log.Contains("save.ok") || log.Contains("sheet.open kind=press") ||
            !log.Contains("ui-test.idle ticks=22 press.visible=False") || !log.Contains("ui-test.press.suppressed") ||
-           !log.Contains("ui-test.end code=0") || !log.Contains("ui-test.menu.pass")) failed=4;
+           !log.Contains("ui-test.end code=0") || !log.Contains("ui-test.menu.pass") || !log.Contains("ui-test.navigation.pass")) failed=4;
         if(log.Contains("test note")) failed=5;
         if(failed==0)
         {

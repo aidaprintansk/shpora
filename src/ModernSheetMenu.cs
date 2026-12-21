@@ -132,10 +132,12 @@ internal sealed class ModernSheetMenu : Form
     }
     internal void Header(string title,string back="main")
     {
-        var b=Button("‹", "Назад",null,Color.Empty,true,false,delegate { Navigate(back); });
-        Add(b,pad,y,Px(34),Px(34));
+        var b=new NavigationButton(NavigationGlyph.Back,true,dpiScale){BackColor=surface,ForeColor=ink};
+        b.Click+=delegate{if(actionable&&!building)Navigate(back);};
+        hint.SetToolTip(b,"Назад");
+        Add(b,pad,y,Px(30),Px(34));
         var l=new Label{Text=title,ForeColor=ink,BackColor=surface,Font=headingFont,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true};
-        Add(l,pad+Px(45),y,available-Px(45),Px(34));y+=Px(34)+gap;
+        Add(l,pad+Px(36),y,available-Px(36),Px(34));y+=Px(34)+gap;
     }
     internal void Caption(string label)
     {
@@ -228,6 +230,11 @@ internal sealed class ModernSheetMenu : Form
         int d=Math.Max(1,Math.Min(2*radius,Math.Min(r.Width,r.Height)));
         p.AddArc(r.Left,r.Top,d,d,180,90);p.AddArc(r.Right-d,r.Top,d,d,270,90);
         p.AddArc(r.Right-d,r.Bottom-d,d,d,0,90);p.AddArc(r.Left,r.Bottom-d,d,d,90,90);p.CloseFigure();return p;
+    }
+    internal bool HasBackGlyph()
+    {
+        foreach(Control c in rows){NavigationButton b=c as NavigationButton;if(b!=null&&b.Glyph==NavigationGlyph.Back)return true;}
+        return false;
     }
     internal bool ContainsAction(string caption)
     {
@@ -347,5 +354,120 @@ internal sealed class MenuTile : Button
                 g.DrawRectangle(p,7,5,18,22);for(int y=10;y<=22;y+=4)g.DrawLine(p,11,y,21,y);break;
             default:g.DrawRectangle(p,8,8,16,16);break;
         }
+    }
+}
+
+
+// Shared line glyphs for window chrome. Visual marks are small; hit areas
+// remain large and accessible. There is deliberately no idle frame.
+internal enum NavigationGlyph { Minimize, Settings, Back, Close }
+
+internal sealed class NavigationButton : Button
+{
+    readonly float fixedScale;
+    bool hovered, pressed;
+    internal NavigationGlyph Glyph {get;private set;}
+    internal NavigationButton(NavigationGlyph glyph,bool keyboard=true,float scale=0f)
+    {
+        Glyph=glyph;fixedScale=scale;
+        SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+        FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;UseVisualStyleBackColor=false;
+        Cursor=Cursors.Hand;TabStop=keyboard;AutoSize=false;
+        switch(glyph)
+        {
+            case NavigationGlyph.Minimize:Text="−";AccessibleName="Свернуть листок";break;
+            case NavigationGlyph.Settings:Text="○";AccessibleName="Параметры";break;
+            case NavigationGlyph.Back:Text="‹";AccessibleName="Назад";break;
+            default:Text="×";AccessibleName="Закрыть";break;
+        }
+    }
+    protected override void OnMouseEnter(EventArgs e){hovered=true;base.OnMouseEnter(e);Invalidate();}
+    protected override void OnMouseLeave(EventArgs e){hovered=pressed=false;base.OnMouseLeave(e);Invalidate();}
+    protected override void OnMouseDown(MouseEventArgs e){if(e.Button==MouseButtons.Left)pressed=true;base.OnMouseDown(e);Invalidate();}
+    protected override void OnMouseUp(MouseEventArgs e){pressed=false;base.OnMouseUp(e);Invalidate();}
+    protected override void OnMouseCaptureChanged(EventArgs e){if(!Capture)pressed=false;base.OnMouseCaptureChanged(e);Invalidate();}
+    protected override void OnGotFocus(EventArgs e){base.OnGotFocus(e);Invalidate();}
+    protected override void OnLostFocus(EventArgs e){pressed=false;base.OnLostFocus(e);Invalidate();}
+    protected override void OnEnabledChanged(EventArgs e){base.OnEnabledChanged(e);Invalidate();}
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g=e.Graphics;g.Clear(BackColor);
+        if(Width<3||Height<3)return;
+        g.SmoothingMode=SmoothingMode.AntiAlias;
+        float nominal=fixedScale>0f?fixedScale:Math.Max(.75f,Math.Min(3f,g.DpiX/96f));
+        float s=Math.Max(.45f,Math.Min(nominal,Math.Min(Width,Height)/15f));
+        if(Enabled&&(hovered||pressed||(TabStop&&Focused)))
+        {
+            using(Brush shade=new SolidBrush(ModernSheetMenu.Blend(BackColor,ForeColor,pressed?15:9)))
+            using(GraphicsPath path=ModernSheetMenu.Round(new Rectangle(1,1,Width-2,Height-2),Math.Max(2,(int)Math.Round(6*s))))
+                g.FillPath(shade,path);
+        }
+        Color ink=Enabled?ForeColor:ModernSheetMenu.Blend(BackColor,ForeColor,38);
+        float x=Width/2f,y=Height/2f;
+        using(Pen p=new Pen(ink,Math.Max(1f,1.7f*s)))
+        {
+            p.StartCap=LineCap.Round;p.EndCap=LineCap.Round;p.LineJoin=LineJoin.Round;
+            switch(Glyph)
+            {
+                case NavigationGlyph.Minimize:
+                    g.DrawLine(p,x-5*s,y+4*s,x+5*s,y+4*s);break;
+                case NavigationGlyph.Settings:
+                    g.DrawEllipse(p,x-4.5f*s,y-4.5f*s,9*s,9*s);break;
+                case NavigationGlyph.Back:
+                    g.DrawLines(p,new PointF[]{new PointF(x+2.25f*s,y-4.5f*s),new PointF(x-2.25f*s,y),new PointF(x+2.25f*s,y+4.5f*s)});break;
+                case NavigationGlyph.Close:
+                    g.DrawLine(p,x-4.5f*s,y-4.5f*s,x+4.5f*s,y+4.5f*s);
+                    g.DrawLine(p,x-4.5f*s,y+4.5f*s,x+4.5f*s,y-4.5f*s);break;
+            }
+        }
+    }
+}
+
+// Applies the same close glyph to small, application-owned dialogs.
+// System file, font and colour dialogs are left to Windows.
+internal static class MinimalDialogChrome
+{
+    internal static NavigationButton Attach(Form form)
+    {
+        string caption=form.Text;
+        Size previous=form.ClientSize;
+        float scale;
+        using(Graphics g=Graphics.FromHwnd(IntPtr.Zero))scale=Math.Max(.75f,Math.Min(3f,g.DpiX/96f));
+        int header=Math.Max(36,(int)Math.Round(38*scale)), side=Math.Max(30,(int)Math.Round(32*scale)), pad=Math.Max(10,(int)Math.Round(10*scale));
+        form.FormBorderStyle=FormBorderStyle.None;form.AutoScaleMode=AutoScaleMode.None;
+        form.ClientSize=new Size(previous.Width,previous.Height+header);
+        foreach(Control c in form.Controls)c.Top+=header;
+        var titleFont=new Font("Segoe UI",10.5f,FontStyle.Bold);
+        var title=new Label{Text=caption,Font=titleFont,ForeColor=form.ForeColor,BackColor=form.BackColor,TextAlign=ContentAlignment.MiddleLeft,
+            AutoEllipsis=true,Cursor=Cursors.SizeAll,Bounds=new Rectangle(pad,0,Math.Max(1,form.ClientSize.Width-3*pad-side),header)};
+        var close=new NavigationButton(NavigationGlyph.Close,true,scale){BackColor=form.BackColor,ForeColor=form.ForeColor,AccessibleName="Закрыть окно",
+            Bounds=new Rectangle(form.ClientSize.Width-pad-side,(header-side)/2,side,side)};
+        close.Click+=delegate{form.DialogResult=DialogResult.Cancel;form.Close();};
+        if(form.CancelButton==null)form.CancelButton=close;
+        Point anchor=Point.Empty;bool dragging=false;
+        title.MouseDown+=delegate(object sender,MouseEventArgs e){if(e.Button==MouseButtons.Left){anchor=Cursor.Position;dragging=true;title.Capture=true;}};
+        title.MouseMove+=delegate{
+            if(!dragging)return;Point now=Cursor.Position;
+            Rectangle work=Screen.FromPoint(now).WorkingArea;
+            form.Location=new Point(Math.Max(work.Left,Math.Min(form.Left+now.X-anchor.X,work.Right-form.Width)),
+                Math.Max(work.Top,Math.Min(form.Top+now.Y-anchor.Y,work.Bottom-form.Height)));
+            anchor=now;
+        };
+        title.MouseUp+=delegate{dragging=false;title.Capture=false;};
+        title.MouseCaptureChanged+=delegate{if(!title.Capture)dragging=false;};
+        form.Controls.Add(title);form.Controls.Add(close);
+        var hint=new ToolTip();hint.SetToolTip(close,"Закрыть");
+        form.Disposed+=delegate{hint.Dispose();titleFont.Dispose();};
+        using(GraphicsPath path=ModernSheetMenu.Round(new Rectangle(0,0,form.Width,form.Height),Math.Max(7,(int)Math.Round(12*scale))))form.Region=new Region(path);
+        form.Paint+=delegate(object sender,PaintEventArgs e){
+            using(Pen pen=new Pen(ModernSheetMenu.Blend(form.BackColor,form.ForeColor,40)))
+            using(GraphicsPath path=ModernSheetMenu.Round(new Rectangle(0,0,form.Width-1,form.Height-1),Math.Max(7,(int)Math.Round(12*scale))))
+            {e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;e.Graphics.DrawPath(pen,path);}
+        };
+        form.Shown+=delegate {
+            Rectangle work=Screen.FromControl(form).WorkingArea;
+            form.Location=new Point(Math.Max(work.Left,Math.Min(form.Left,work.Right-form.Width)),Math.Max(work.Top,Math.Min(form.Top,work.Bottom-form.Height)));
+        };
+        return close;
     }
 }
