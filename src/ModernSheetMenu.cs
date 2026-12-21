@@ -55,7 +55,7 @@ internal sealed class ModernSheetMenu : Form
         Func<int,double> channel=delegate(int n) { double v=n/255.0;return v<=.04045?v/12.92:Math.Pow((v+.055)/1.055,2.4); };
         return .2126*channel(c.R)+.7152*channel(c.G)+.0722*channel(c.B);
     }
-    static Color Blend(Color a,Color b,int amount)
+    internal static Color Blend(Color a,Color b,int amount)
     {
         return Color.FromArgb((a.R*(100-amount)+b.R*amount)/100,(a.G*(100-amount)+b.G*amount)/100,(a.B*(100-amount)+b.B*amount)/100);
     }
@@ -63,12 +63,15 @@ internal sealed class ModernSheetMenu : Form
     {
         double x=Lum(a),z=Lum(b); return (Math.Max(x,z)+.05)/(Math.Min(x,z)+.05);
     }
-    void Palette()
+    internal static void ResolvePalette(Color paper,Color preferred,out Color surface,out Color ink,out Color muted,out Color outline,out Color hover)
     {
-        Color paper=owner.BackColor, preferred=owner.MenuInk;
         surface=Blend(paper,Lum(paper)>.45?Color.Black:Color.White,5);
         ink=Contrast(surface,preferred)>=4.5?preferred:(Contrast(surface,Color.Black)>Contrast(surface,Color.White)?Color.Black:Color.White);
         muted=Blend(ink,surface,27);outline=Blend(surface,ink,40);hover=Blend(surface,ink,11);
+    }
+    void Palette()
+    {
+        ResolvePalette(owner.BackColor,owner.MenuInk,out surface,out ink,out muted,out outline,out hover);
         BackColor=viewport.BackColor=content.BackColor=surface;
         ForeColor=ink;
     }

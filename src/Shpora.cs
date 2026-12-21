@@ -192,7 +192,7 @@ public class SheetManager : ApplicationContext
         updateDialogOpen = true;
         try
         {
-            using (UpdateDialog dialog = new UpdateDialog(this, known))
+            using (UpdateDialog dialog = new UpdateDialog(this, known, owner, updateReader))
             {
                 if (owner == null || owner.IsDisposed || !owner.Visible)
                 {
@@ -2202,15 +2202,21 @@ public class UpdateDialog : Form
 {
     const string Api = "https://api.github.com/repos/aidaprintansk/shpora/releases/latest";
     const string ReleaseBase = "https://github.com/aidaprintansk/shpora/releases/download/";
-    readonly Label message = new Label();
+    readonly Label message = new Label(), title = new Label(), noteCaption = new Label();
     readonly TextBox notes = new TextBox();
+    readonly Panel noteFrame = new Panel();
     readonly ProgressBar progress = new ProgressBar();
     readonly SheetManager manager;
-    readonly Button apply = new Button();
-    readonly Button setup = new Button();
-    readonly Button portable = new Button();
-    readonly Button close = new Button();
+    readonly MenuTile apply, setup, portable, close;
+    readonly Font textFont, headingFont, actionFont, closeFont;
+    readonly ToolTip hint = new ToolTip();
+    readonly Func<ReleaseInfo> reader;
+    readonly Sheet themeSource;
     readonly Version current;
+    readonly float scale;
+    readonly Color surface, ink, muted, outline, hover;
+    Point dragPoint;
+    bool dragging;
     string tag;
     bool downloading;
     bool hasUpdate;
@@ -2228,48 +2234,134 @@ public class UpdateDialog : Form
             return new Version(installed.Major, installed.Minor, Math.Max(0, installed.Build));
         }
     }
-    public UpdateDialog(SheetManager owner) : this(owner, null) {}
-    internal UpdateDialog(SheetManager owner, ReleaseInfo known)
+    public UpdateDialog(SheetManager owner) : this(owner, null, null, ReadLatest) {}
+    internal UpdateDialog(SheetManager owner, ReleaseInfo known, Sheet appearance, Func<ReleaseInfo> checkReader)
     {
-        manager = owner;
-        current = CurrentVersion;
-        Text = "Обновление Шпоры";
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = false;
-        MinimizeBox = false;
-        ShowInTaskbar = false;
-        StartPosition = FormStartPosition.CenterParent;
-        TopMost = true;
-        Font = new Font("Segoe UI", 10);
-        ClientSize = new Size(480, 415);
-        message.Bounds = new Rectangle(16, 14, 448, 74);
-        message.Text = "Установленная версия: " + current + "\r\nПроверяем обновления…";
-        notes.Bounds = new Rectangle(16, 91, 448, 195);
-        notes.Multiline = true; notes.ReadOnly = true; notes.WordWrap = true;
-        notes.ScrollBars = ScrollBars.Vertical; notes.TabStop = false;
-        notes.Text = "Описание изменений появится после проверки.";
-        progress.Bounds = new Rectangle(16, 292, 448, 8);
-        progress.Style = ProgressBarStyle.Marquee;
-        apply.Text = "Обновить";
-        apply.Bounds = new Rectangle(16, 309, 448, 36);
-        apply.Font = new Font("Segoe UI", 11, FontStyle.Bold);
-        apply.Enabled = false;
-        apply.Click += delegate { AutomaticUpdate(); };
-        setup.Text = "Скачать установщик";
-        setup.Bounds = new Rectangle(16, 352, 217, 30);
-        portable.Text = "Скачать portable";
-        portable.Bounds = new Rectangle(242, 352, 222, 30);
-        close.Text = "Закрыть";
-        close.Bounds = new Rectangle(380, 388, 84, 23);
-        setup.Enabled = false;
-        portable.Enabled = false;
-        setup.Click += delegate { Download(false); };
-        portable.Click += delegate { Download(true); };
-        close.Click += delegate { if (!downloading) Close(); };
-        Controls.Add(message); Controls.Add(notes); Controls.Add(progress); Controls.Add(apply); Controls.Add(setup); Controls.Add(portable); Controls.Add(close);
-        FormClosing += delegate(object sender, FormClosingEventArgs e)
-        { if (downloading && e.CloseReason == CloseReason.UserClosing) e.Cancel = true; };
-        Shown += delegate { if (known == null) Check(); else ShowRelease(known); };
+        manager=owner;reader=checkReader??new Func<ReleaseInfo>(ReadLatest);current=CurrentVersion;
+        bool themed=appearance!=null&&!appearance.IsDisposed;
+        themeSource=themed?appearance:null;
+        Rectangle work=(themed?Screen.FromControl(appearance):Screen.PrimaryScreen).WorkingArea;
+        float dpi;
+        using(Graphics g=themed?appearance.CreateGraphics():Graphics.FromHwnd(IntPtr.Zero))
+            dpi=Math.Max(.75f,Math.Min(3f,g.DpiX/96f));
+        scale=Math.Max(.60f,Math.Min(dpi,Math.Min((work.Width-16)/480f,(work.Height-16)/450f)));
+        float fontScale=scale/dpi;
+        textFont=new Font("Segoe UI",10.5f*fontScale);
+        headingFont=new Font("Segoe UI",12f*fontScale,FontStyle.Bold);
+        actionFont=new Font("Segoe UI",11f*fontScale,FontStyle.Bold);
+        closeFont=new Font("Segoe UI",15f*fontScale);
+        Color paper=themed?appearance.BackColor:Color.FromArgb(35,37,40);
+        Color preferred=themed?appearance.MenuInk:Color.FromArgb(230,230,230);
+        ModernSheetMenu.ResolvePalette(paper,preferred,out surface,out ink,out muted,out outline,out hover);
+        Text="Обновление Шпоры";
+        FormBorderStyle=FormBorderStyle.None;AutoScaleMode=AutoScaleMode.None;
+        ShowInTaskbar=false;StartPosition=FormStartPosition.CenterParent;TopMost=true;
+        DoubleBuffered=true;KeyPreview=true;BackColor=surface;ForeColor=ink;Font=textFont;
+        ClientSize=new Size(Px(480),Px(450));
+        int pad=Px(14), w=ClientSize.Width-2*pad, end=ClientSize.Height-pad;
+        title.Text=Text;title.Font=headingFont;title.ForeColor=ink;title.TextAlign=ContentAlignment.MiddleLeft;
+        title.SetBounds(pad,pad,w-Px(46),Px(34));
+        title.Cursor=Cursors.SizeAll;
+        title.MouseDown+=delegate(object sender,MouseEventArgs e){if(e.Button==MouseButtons.Left){dragPoint=Cursor.Position;dragging=true;title.Capture=true;}};
+        title.MouseMove+=delegate{
+            if(!dragging)return;
+            Point point=Cursor.Position;Rectangle bounds=Screen.FromPoint(point).WorkingArea;
+            Location=new Point(Math.Max(bounds.Left,Math.Min(Left+point.X-dragPoint.X,bounds.Right-Width)),
+                Math.Max(bounds.Top,Math.Min(Top+point.Y-dragPoint.Y,bounds.Bottom-Height)));
+            dragPoint=point;
+        };
+        title.MouseUp+=delegate{dragging=false;title.Capture=false;};
+        title.MouseCaptureChanged+=delegate{if(!title.Capture)dragging=false;};
+        close=MakeTile("×",false,closeFont,delegate{if(!downloading)Close();},outline);
+        close.AccessibleName="Закрыть окно обновлений";close.TabIndex=3;
+        hint.SetToolTip(close,"Закрыть");
+        close.SetBounds(ClientSize.Width-pad-Px(38),pad,Px(38),Px(34));
+
+        message.ForeColor=ink;message.TextAlign=ContentAlignment.TopLeft;message.AutoEllipsis=true;
+        message.SetBounds(pad,Px(56),w,Px(67));
+        message.TextChanged+=delegate{hint.SetToolTip(message,message.Text);};
+        message.Text="Установленная версия: "+current+"\r\nПроверяем обновления…";
+        noteCaption.Text="Что нового";noteCaption.ForeColor=muted;noteCaption.TextAlign=ContentAlignment.MiddleLeft;
+        noteCaption.SetBounds(pad,Px(124),w,Px(22));
+
+        Color notePaper=ModernSheetMenu.Blend(surface,ink,7);
+        noteFrame.BackColor=notePaper;
+        int noteTop=Px(150), buttonsTop=end-Px(84);
+        noteFrame.SetBounds(pad,noteTop,w,buttonsTop-noteTop-Px(17));
+        using(GraphicsPath path=ModernSheetMenu.Round(new Rectangle(0,0,noteFrame.Width,noteFrame.Height),Px(8)))noteFrame.Region=new Region(path);
+        noteFrame.Paint+=delegate(object sender,PaintEventArgs e){
+            using(Pen border=new Pen(outline))
+            using(GraphicsPath path=ModernSheetMenu.Round(new Rectangle(0,0,noteFrame.Width-1,noteFrame.Height-1),Px(8)))
+            {e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;e.Graphics.DrawPath(border,path);}
+        };
+        notes.Multiline=true;notes.ReadOnly=true;notes.WordWrap=true;notes.BorderStyle=BorderStyle.None;
+        notes.ScrollBars=ScrollBars.Vertical;notes.BackColor=notePaper;notes.ForeColor=ink;notes.TabIndex=4;
+        notes.SetBounds(Px(10),Px(9),noteFrame.Width-Px(20),noteFrame.Height-Px(18));
+        notes.Text="Описание изменений появится после проверки.";
+        noteFrame.Controls.Add(notes);
+        progress.Bounds=new Rectangle(pad,buttonsTop-Px(12),w,Px(5));
+        progress.Style=ProgressBarStyle.Marquee;progress.MarqueeAnimationSpeed=24;
+        apply=MakeTile("Обновить",true,actionFont,AutomaticUpdate,ink);
+        apply.SetBounds(pad,buttonsTop,w,Px(40));apply.TabIndex=0;
+        setup=MakeTile("Скачать установщик",true,textFont,delegate{Download(false);},outline);
+        portable=MakeTile("Скачать portable",true,textFont,delegate{Download(true);},outline);
+        int half=(w-Px(8))/2;
+        setup.SetBounds(pad,end-Px(36),half,Px(36));setup.TabIndex=1;
+        portable.SetBounds(pad+half+Px(8),end-Px(36),w-half-Px(8),Px(36));portable.TabIndex=2;
+        apply.Enabled=setup.Enabled=portable.Enabled=false;
+        Controls.Add(title);Controls.Add(close);Controls.Add(message);Controls.Add(noteCaption);Controls.Add(noteFrame);Controls.Add(progress);
+        Controls.Add(apply);Controls.Add(setup);Controls.Add(portable);
+        using(GraphicsPath path=ModernSheetMenu.Round(new Rectangle(0,0,Width,Height),Px(12)))Region=new Region(path);
+        FormClosing+=delegate(object sender,FormClosingEventArgs e)
+        {if(downloading&&e.CloseReason==CloseReason.UserClosing)e.Cancel=true;};
+        Shown+=delegate{
+            Location=new Point(Math.Max(work.Left,Math.Min(Left,work.Right-Width)),Math.Max(work.Top,Math.Min(Top,work.Bottom-Height)));
+            if(known==null)Check();else ShowRelease(known);
+        };
+    }
+    int Px(int n){return Math.Max(1,(int)Math.Round(n*scale));}
+    MenuTile MakeTile(string text,bool framed,Font font,Action action,Color stroke)
+    {
+        var b=new MenuTile(text,null,Color.Empty,framed,false,surface,ink,stroke,hover,scale);
+        b.Font=font;b.AccessibleName=text;b.Click+=delegate{action();};return b;
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        using(Pen p=new Pen(outline))
+        using(GraphicsPath path=ModernSheetMenu.Round(new Rectangle(0,0,Width-1,Height-1),Px(12)))
+        {e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;e.Graphics.DrawPath(p,path);}
+    }
+    protected override bool ProcessCmdKey(ref Message msg,Keys keyData)
+    {
+        if(keyData==Keys.Escape){if(!downloading)Close();return true;}
+        return base.ProcessCmdKey(ref msg,keyData);
+    }
+    protected override void Dispose(bool disposing)
+    {
+        if(disposing)hint.Dispose();
+        base.Dispose(disposing);
+        if(disposing){textFont.Dispose();headingFont.Dispose();actionFont.Dispose();closeFont.Dispose();}
+    }
+
+    internal bool PreviewReady {get{return !progress.Visible;}}
+    internal void VerifyPreview(bool update,bool offline,string path)
+    {
+        Sheet sheet=(Owner as Sheet)??themeSource;
+        Color expected,expectedInk,expectedMuted,expectedOutline,expectedHover;
+        ModernSheetMenu.ResolvePalette(sheet==null?Color.FromArgb(35,37,40):sheet.BackColor,
+            sheet==null?Color.FromArgb(230,230,230):sheet.MenuInk,
+            out expected,out expectedInk,out expectedMuted,out expectedOutline,out expectedHover);
+        if(FormBorderStyle!=FormBorderStyle.None||Region==null||BackColor.ToArgb()!=expected.ToArgb()||
+           !Screen.FromControl(this).WorkingArea.Contains(Bounds)||close.Text!="×"||!close.Enabled||close.Top>=message.Top||close.Right<ClientSize.Width-Px(20)||
+           apply.Enabled!=update||setup.Enabled!=update||portable.Enabled!=update||notes.Height<Px(50)||
+           noteFrame.Bottom>apply.Top||apply.Bottom>setup.Top||
+           (offline&&!message.Text.Contains("Не удалось проверить"))||(update&&!message.Text.Contains("Доступно обновление")))
+            throw new InvalidOperationException("Update dialog layout/state");
+        foreach(Control c in Controls)if(c is Button&&c.Text=="Позже")throw new InvalidOperationException("Later button still exists");
+        using(Bitmap bitmap=new Bitmap(Width,Height))
+        {DrawToBitmap(bitmap,new Rectangle(0,0,Width,Height));bitmap.Save(path,System.Drawing.Imaging.ImageFormat.Png);}
+        close.PerformClick();
     }
 
     sealed class ReleaseClient : WebClient
@@ -2376,10 +2468,10 @@ public class UpdateDialog : Form
         Version latest = release.Version;
         hasUpdate = latest > current;
         message.Text = "Установленная версия: " + current + "\r\nПоследняя версия: " + latest + "\r\n" +
-            (hasUpdate ? "Доступно обновление. Нажмите «Обновить»." : "У вас актуальная версия.");
+            (hasUpdate ? "Доступно обновление." : "У вас актуальная версия.");
         notes.Text = release.Notes;
         notes.SelectionStart = 0;
-        close.Text = hasUpdate ? "Позже" : "Закрыть";
+        // The top-right cross always dismisses the dialog.
         apply.Enabled = hasUpdate;
         setup.Enabled = hasUpdate;
         portable.Enabled = hasUpdate;
@@ -2388,7 +2480,7 @@ public class UpdateDialog : Form
     void Check()
     {
         BackgroundWorker worker = new BackgroundWorker();
-        worker.DoWork += delegate(object sender, DoWorkEventArgs e) { e.Result = ReadLatest(); };
+        worker.DoWork += delegate(object sender, DoWorkEventArgs e) { e.Result = reader(); };
         worker.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs e)
         {
             worker.Dispose();
@@ -2396,6 +2488,7 @@ public class UpdateDialog : Form
             progress.Visible = false;
             if (e.Error != null)
             {
+                ShporaLog.Error("update.manual.check.failed",e.Error);
                 message.Text = "Установленная версия: " + current + "\r\nНе удалось проверить обновления. Проверьте подключение к интернету и повторите попытку.";
                 notes.Text = "";
                 return;
@@ -2677,7 +2770,7 @@ static class Program
         for (int i = 0; i < 22; i++) samplePicker.AddPickerSample(Color.FromArgb(i, 20, 30));
         samplePicker.AddPickerSample(Color.FromArgb(26,43,252));
         source.Add(samplePicker);
-        source.Add(new SheetData { IsDoom = true, DoomExecutable = @"C:\Games\engine.exe", DoomWad = @"C:\Games\mygame.wad" });
+        source.Add(new SheetData { IsDoom = true, DoomExecutable = @"fixtures\engine.exe", DoomWad = @"fixtures\mygame.wad" });
         SheetData firstList = new SheetData { IsChecklist = true, ChecklistTitle = "Заказы" };
         ChecklistTask t1 = new ChecklistTask { Text = "Макет", Done = true };
         ChecklistTask t2 = new ChecklistTask { Text = "Печать", Done = false };
@@ -2687,16 +2780,16 @@ static class Program
         if(!firstList.MoveChecklistTask(t2,-1)||firstList.MoveChecklistTask(t2,-1)||secondList.ChecklistTasks.Count!=1)return 15;
         if(!ChecklistPane.VerifyLayout(firstList))return 16;
         source.Add(firstList);source.Add(secondList);
-        source.Add(new SheetData { IsQr=true, QrText="https://aidaprint.ru/", QrRound=true, QrTransparent=true, QrPixels=2400, QrInk=Color.DarkGreen.ToArgb(), QrVCard=true, QrLogoPercent=19, QrWideMargin=true, QrDotMode=1, QrContactData=new QrContact{First="Никита",Last="Паздников",Phone="+79990000000"} });
+        source.Add(new SheetData { IsQr=true, QrText="https://example.invalid/", QrRound=true, QrTransparent=true, QrPixels=2400, QrInk=Color.DarkGreen.ToArgb(), QrVCard=true, QrLogoPercent=19, QrWideMargin=true, QrDotMode=1, QrContactData=new QrContact{First="Тест",Last="Контакт",Phone="000"} });
         if (!QrDesign.SelfTest()) return 17;
         if (!ImageOptimizerEngine.SelfTest()) return 18;
         if (!ImageOptimizerPane.VerifyLayout()) return 19;
-        source.Add(new SheetData { IsImageOptimizer=true, ImageMode=2, ImageFormat=3,ImageQuality=74,ImageMaxSide=1800,ImageStrip=true, ImageCompression=26, ImageSameFolder=false, ImageOverwrite=true, ImageDestination=@"C:\Images" });
+        source.Add(new SheetData { IsImageOptimizer=true, ImageMode=2, ImageFormat=3,ImageQuality=74,ImageMaxSide=1800,ImageStrip=true, ImageCompression=26, ImageSameFolder=false, ImageOverwrite=true, ImageDestination=@"fixtures\images" });
         if (!PressPane.SelfTest()) return 20;
         source.Add(new SheetData { IsPress = true, PressValues = "320|450|90|50|5|2,5" });
         if (!DoomBundle.VerifyResources()) return 13;
         if (!DoomPane.VerifyLayout()) return 14;
-        if (!DoomPane.BuildArguments(@"C:\Games\my game.wad").StartsWith("-iwad \"")) return 12;
+        if (!DoomPane.BuildArguments(@"fixtures\my game.wad").StartsWith("-iwad \"")) return 12;
         if (samplePicker.PickerHistory.Count != 20 || PickerPane.CmykCode(Color.Black) != "0, 0, 0, 100" || PickerPane.RgbCode(Color.Red) != "255, 0, 0") return 9;
         XmlSerializer serializer = new XmlSerializer(typeof(List<SheetData>));
         using (MemoryStream stream = new MemoryStream())
@@ -2704,11 +2797,11 @@ static class Program
             SheetStorage.Write(stream, source);
             stream.Position = 0;
             List<SheetData> result = (List<SheetData>)serializer.Deserialize(stream);
-            return result.Count == 9 && result[8].IsPress && result[8].PressValues == source[8].PressValues && result[7].IsImageOptimizer && result[7].ImageMode==2 && result[7].ImageFormat==3 && result[7].ImageQuality==74 && result[7].ImageMaxSide==1800 && result[7].ImageStrip && result[7].ImageCompression==26 && !result[7].ImageSameFolder && result[7].ImageOverwrite && result[7].ImageDestination==@"C:\Images" && result[6].IsQr && result[6].QrText=="https://aidaprint.ru/" && result[6].QrRound && result[6].QrTransparent && result[6].QrPixels==2400 && result[6].QrInk==Color.DarkGreen.ToArgb() && result[6].QrVCard && result[6].QrLogoPercent==19 && result[6].QrWideMargin && result[6].QrDotMode==1 && result[6].QrContactData.First=="Никита" && result[6].QrContactData.Phone=="+79990000000" && result[4].IsChecklist && result[4].ChecklistTitle=="Заказы" &&
+            return result.Count == 9 && result[8].IsPress && result[8].PressValues == source[8].PressValues && result[7].IsImageOptimizer && result[7].ImageMode==2 && result[7].ImageFormat==3 && result[7].ImageQuality==74 && result[7].ImageMaxSide==1800 && result[7].ImageStrip && result[7].ImageCompression==26 && !result[7].ImageSameFolder && result[7].ImageOverwrite && result[7].ImageDestination==@"fixtures\images" && result[6].IsQr && result[6].QrText=="https://example.invalid/" && result[6].QrRound && result[6].QrTransparent && result[6].QrPixels==2400 && result[6].QrInk==Color.DarkGreen.ToArgb() && result[6].QrVCard && result[6].QrLogoPercent==19 && result[6].QrWideMargin && result[6].QrDotMode==1 && result[6].QrContactData.First=="Тест" && result[6].QrContactData.Phone=="000" && result[4].IsChecklist && result[4].ChecklistTitle=="Заказы" &&
                 result[4].ChecklistTasks.Count==2 && result[4].ChecklistTasks[0].Text=="Печать" && !result[4].ChecklistTasks[0].Done &&
                 result[4].ChecklistTasks[1].Text=="Макет" && result[4].ChecklistTasks[1].Done &&
                 result[5].IsChecklist && result[5].ChecklistTitle=="Дом" && result[5].ChecklistTasks.Count==1 &&
-                result[5].ChecklistTasks[0].Text=="Задача" && !result[5].ChecklistTasks[0].Done && result[3].IsDoom && result[3].DoomExecutable == @"C:\Games\engine.exe" && result[3].DoomWad == @"C:\Games\mygame.wad" && result[2].IsPicker && result[2].PickerHistory.Count == 20 && result[2].PickerHistory[0] == result[2].PickedColor && PickerPane.HexCode(Color.FromArgb(result[2].PickedColor)) == "#1A2BFC" && result[1].IsCalculator && result[1].Text == "2+3" && result[1].CalcResult == "5" && !result[0].IsCalculator && result[0].Text == source[0].Text && result[0].X == -250 && result[0].FontSize == 15 && result[0].RoundedCorners && result[0].Closed ? 0 : 1;
+                result[5].ChecklistTasks[0].Text=="Задача" && !result[5].ChecklistTasks[0].Done && result[3].IsDoom && result[3].DoomExecutable == @"fixtures\engine.exe" && result[3].DoomWad == @"fixtures\mygame.wad" && result[2].IsPicker && result[2].PickerHistory.Count == 20 && result[2].PickerHistory[0] == result[2].PickedColor && PickerPane.HexCode(Color.FromArgb(result[2].PickedColor)) == "#1A2BFC" && result[1].IsCalculator && result[1].Text == "2+3" && result[1].CalcResult == "5" && !result[0].IsCalculator && result[0].Text == source[0].Text && result[0].X == -250 && result[0].FontSize == 15 && result[0].RoundedCorners && result[0].Closed ? 0 : 1;
         }
     }
     [STAThread]

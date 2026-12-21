@@ -34,6 +34,12 @@ jobs:
           name: shpora-menu-previews
           path: build/menu-previews/*.png
           if-no-files-found: error
+      - name: Update dialog previews
+        uses: actions/upload-artifact@v4
+        with:
+          name: shpora-update-previews
+          path: build/menu-previews/*-update-*.png
+          if-no-files-found: error
       - name: Publish new version
         if: github.ref == 'refs/heads/main'
         shell: pwsh

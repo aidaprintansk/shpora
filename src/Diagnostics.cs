@@ -121,11 +121,19 @@ internal static class UiRegression
             new SheetData { IsPress=true, Closed=true, ClosedAt=1234, PressValues="closed-press-parameters" },
         };
         using (FileStream stream=File.Create(Path.Combine(root,"sheets.xml"))) SheetStorage.Write(stream,sample);
+        int reads=0;
         var manager=new SheetManager(root,delegate {
             ShporaLog.Write("ui-test.update.reader");
+            if(Interlocked.Increment(ref reads)==1)
+            {
+                Version now=UpdateDialog.CurrentVersion, next=new Version(now.Major,now.Minor,now.Build+1);
+                return new UpdateDialog.ReleaseInfo {Tag="v"+next,Version=next,
+                    Notes="Версия "+next+"\r\n- Пример списка изменений.\r\n- Проверка обновления в новом интерфейсе."};
+            }
             throw new IOException("simulated offline");
         });
-        int tick=0, failed=0;
+        int tick=0, failed=0, startupWait=0, manualWait=0;
+        bool startupChecked=false, manualChecked=false;
         Sheet note=null,dark=null;
         foreach(Form f in Application.OpenForms)
         {
@@ -142,6 +150,24 @@ internal static class UiRegression
         probe.Tick+=delegate {
             try
             {
+                if(!startupChecked)
+                {
+                    UpdateDialog update=null;
+                    foreach(Form f in Application.OpenForms)if(f is UpdateDialog&&f.Visible)update=(UpdateDialog)f;
+                    if(update==null||!update.PreviewReady)
+                    {if(++startupWait>12)throw new IOException("Startup update dialog timed out");return;}
+                    update.VerifyPreview(true,false,Path.Combine(screenshots,"06-update-available.png"));
+                    startupChecked=true;ShporaLog.Write("ui-test.update.startup.pass");return;
+                }
+                if(tick==20&&!manualChecked)
+                {
+                    UpdateDialog update=null;
+                    foreach(Form f in Application.OpenForms)if(f is UpdateDialog&&f.Visible)update=(UpdateDialog)f;
+                    if(update==null||!update.PreviewReady)
+                    {if(++manualWait>12)throw new IOException("Manual update dialog timed out");return;}
+                    update.VerifyPreview(false,true,Path.Combine(screenshots,"07-update-dark-offline.png"));
+                    manualChecked=true;ShporaLog.Write("ui-test.update.manual.pass");return;
+                }
                 tick++;
                 if(tick==4) manager.HideAllSheets();
                 if(tick==5) manager.ShowAllSheets();
@@ -207,7 +233,8 @@ internal static class UiRegression
                 {
                     Require(dark,"settings","Обновление");
                     dark.CurrentMenu.Capture(Path.Combine(screenshots,"05-dark-settings.png"));
-                    dark.CurrentMenu.Dismiss();ShporaLog.Write("ui-test.menu.pass");
+                    ShporaLog.Write("ui-test.menu.pass");
+                    Click(dark,"Обновление");
                 }
                 if(tick>=22)
                 {
@@ -231,7 +258,8 @@ internal static class UiRegression
         if(tick<22) failed=3;
         ShporaLog.Write("ui-test.end code="+failed);
         string log=File.ReadAllText(ShporaLog.FilePath);
-        if(!log.Contains("ui-test.update.reader") || !log.Contains("update.check.failed") ||
+        if(!log.Contains("ui-test.update.reader") || !log.Contains("update.check.done") ||
+           !log.Contains("update.manual.check.failed") || !log.Contains("ui-test.update.startup.pass") || !log.Contains("ui-test.update.manual.pass") ||
            !log.Contains("save.ok") || log.Contains("sheet.open kind=press") ||
            !log.Contains("ui-test.idle ticks=22 press.visible=False") || !log.Contains("ui-test.press.suppressed") ||
            !log.Contains("ui-test.end code=0") || !log.Contains("ui-test.menu.pass")) failed=4;
