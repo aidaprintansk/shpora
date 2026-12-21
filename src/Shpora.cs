@@ -44,7 +44,7 @@ public class SheetData
     public bool IsChecklist = false;
     public bool IsQr = false;
     public bool IsPress = false;
-    public string PressValues;
+    public string PressValues, PressToolsValues;
     public bool IsImageOptimizer = false;
     public int ImageMode = 0, ImageFormat = 0, ImageQuality = 90, ImageMaxSide = 0;
     public bool ImageStrip = false;
@@ -109,6 +109,9 @@ public class SheetManager : ApplicationContext
     Icon trayIcon;
     DateTime lastTrayClick = DateTime.MinValue;
     public bool IsExiting { get; private set; }
+    // Hidden in public releases until the press tools are accepted. Keep saved data intact.
+    internal static readonly bool PressAvailable = false;
+    internal static bool Available(SheetData d) { return d != null && (!d.IsPress || PressAvailable); }
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     public SheetManager() : this(null, UpdateDialog.ReadLatest) { }
 
@@ -122,12 +125,12 @@ public class SheetManager : ApplicationContext
         SetupTray();
         Load();
         ShporaLog.Write("load.done count="+Data.Count+" readFailed="+readFailed);
-        foreach (SheetData d in Data) if (!d.Closed) Open(d);
+        foreach (SheetData d in Data) if (!d.Closed && Available(d)) Open(d);
         if (windows.Count == 0)
         {
             SheetData last = null;
             foreach (SheetData d in Data)
-                if (last == null || d.ClosedAt > last.ClosedAt) last = d;
+                if (Available(d) && (last == null || d.ClosedAt > last.ClosedAt)) last = d;
             if (last != null) Open(last); else NewSheet(null);
         }
         startupUpdateTimer.Interval = 1200;
@@ -299,7 +302,7 @@ public class SheetManager : ApplicationContext
         if (last != null) { if (last.Closed) Open(last); else if (windows.ContainsKey(last)) { Sheet f=windows[last]; f.Show(); f.WindowState=FormWindowState.Normal; f.Activate(); } return; }
         NewLeaf(parent, false, false, false, false, false, true);
     }
-    public void NewPress(SheetData parent) { NewLeaf(parent, false, false, press: true); }
+    public void NewPress(SheetData parent) { if (PressAvailable) NewLeaf(parent, false, false, press: true); }
     void NewLeaf(SheetData parent, bool calculator, bool picker, bool doom = false, bool checklist = false, bool qr = false, bool image = false, bool press = false)
     {
         if (checklist || qr)
@@ -351,7 +354,7 @@ public class SheetManager : ApplicationContext
     }
     public void Open(SheetData d)
     {
-        if (windows.ContainsKey(d)) return;
+        if (!Available(d) || windows.ContainsKey(d)) return;
         ShporaLog.Write("sheet.open.begin kind="+ShporaLog.Kind(d));
         d.Closed = false;
         Sheet f = new Sheet(this, d);
@@ -788,7 +791,7 @@ public class Sheet : Form
                 return;
             case "programs":
                 popup.Header("Программы");
-                popup.Row("Калькулятор полиграфиста",delegate {popup.Run(delegate {manager.NewPress(data);});},"press",true,false);
+                if(SheetManager.PressAvailable)popup.Row("Калькулятор полиграфиста",delegate {popup.Run(delegate {manager.NewPress(data);});},"press",true,false);
                 popup.Row("Оптимизатор изображений",delegate {popup.Run(delegate {manager.NewImageOptimizer(data);});},"image",true,false);
                 popup.Row("QR-генератор",delegate {popup.Run(delegate {manager.NewQr(data);});},"qr",true,false);
                 popup.Row("Чек-лист",delegate {popup.Run(delegate {manager.NewChecklist(data);});},"list",true,false);
@@ -801,7 +804,7 @@ public class Sheet : Form
                 bool any=false;
                 foreach(SheetData d in manager.Data)
                 {
-                    if(!d.Closed)continue;
+                    if(!d.Closed||!SheetManager.Available(d))continue;
                     any=true;
                     SheetData item=d;
                     string caption=String.IsNullOrWhiteSpace(d.Text)?"Пустой листок":d.Text.Replace("\r"," ").Replace("\n"," ");

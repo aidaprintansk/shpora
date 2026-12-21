@@ -116,7 +116,9 @@ internal static class UiRegression
         ShporaLog.Write("ui-test.begin");
         var sample = new List<SheetData> {
             new SheetData { Text="test note", X=40,Y=40,W=300,H=200, Paper=Color.FromArgb(239,236,215).ToArgb(),Ink=Color.FromArgb(51,48,53).ToArgb(),RoundedCorners=true },
-            new SheetData { IsPress=true, RoundedCorners=true,X=380,Y=40,W=444,H=608 },
+            new SheetData { Text="test dark note", RoundedCorners=true,X=380,Y=40,W=376,H=520 },
+            new SheetData { IsPress=true, RoundedCorners=true,X=380,Y=40,W=444,H=608, PressValues="320|450|90|50|5|2|0|1000|300|0|100|210|297|300|0|0|0",PressToolsValues="preview-parameters" },
+            new SheetData { IsPress=true, Closed=true, ClosedAt=1234, PressValues="closed-press-parameters" },
         };
         using (FileStream stream=File.Create(Path.Combine(root,"sheets.xml"))) SheetStorage.Write(stream,sample);
         var manager=new SheetManager(root,delegate {
@@ -124,15 +126,16 @@ internal static class UiRegression
             throw new IOException("simulated offline");
         });
         int tick=0, failed=0;
-        Sheet note=null,press=null;
+        Sheet note=null,dark=null;
         foreach(Form f in Application.OpenForms)
         {
             Sheet sh=f as Sheet;
             if(sh==null)continue;
-            if(sh.Text.IndexOf("полиграфиста",StringComparison.Ordinal)>=0)press=sh;
-            else note=sh;
+            if(sh.Text.IndexOf("полиграфиста",StringComparison.Ordinal)>=0)throw new IOException("Disabled press tool started");
+            if(sh.BackColor.ToArgb()==sample[0].Paper)note=sh;
+            else dark=sh;
         }
-        if(note==null||press==null)throw new IOException("Missing smoke-test sheet");
+        if(note==null||dark==null)throw new IOException("Missing smoke-test sheet");
         string screenshots=Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"..","build","menu-previews"));
         Directory.CreateDirectory(screenshots);
         var probe=new System.Windows.Forms.Timer {Interval=1000};
@@ -144,13 +147,15 @@ internal static class UiRegression
                 if(tick==5) manager.ShowAllSheets();
                 if(tick==7)
                 {
+                    manager.Open(manager.Data[2]);
+                    manager.Open(manager.Data[3]);
+                    manager.NewPress(manager.Data[0]);
+                    if(manager.Data.Count!=4)throw new IOException("Disabled press tool created");
                     foreach(Form f in Application.OpenForms)
                         if(f is Sheet && f.Text.IndexOf("полиграфиста",StringComparison.Ordinal)>=0)
-                        {
-                            f.Size=new Size(376,520);
-                            f.Invalidate(true);
-                            f.Update();
-                        }
+                            throw new IOException("Disabled press tool reopened");
+                    dark.Size=new Size(376,520);
+                    dark.Refresh();
                 }
                 if(tick==8) note.ShowMenuPage("main");
                 if(tick==9)
@@ -161,7 +166,8 @@ internal static class UiRegression
                 }
                 if(tick==10)
                 {
-                    Require(note,"programs","Калькулятор полиграфиста");
+                    Require(note,"programs","QR-генератор");
+                    if(note.CurrentMenu.ContainsAction("Калькулятор полиграфиста"))throw new IOException("Disabled press launcher exposed");
                     if(!note.CurrentMenu.ContainsAction("DOOM")||!note.CurrentMenu.ContainsAction("QR-генератор"))
                         throw new IOException("Missing program");
                     note.CurrentMenu.Capture(Path.Combine(screenshots,"02-light-programs.png"));
@@ -187,28 +193,30 @@ internal static class UiRegression
                 if(tick==18)
                 {
                     Require(note,"closed",null);
+                    if(note.CurrentMenu.ContainsAction("Калькулятор полиграфиста"))throw new IOException("Disabled press archive exposed");
                     note.CurrentMenu.Dismiss();
-                    press.ShowMenuPage("main");
+                    dark.ShowMenuPage("main");
                 }
                 if(tick==19)
                 {
-                    Require(press,"main","Копировать расчёт");
-                    press.CurrentMenu.Capture(Path.Combine(screenshots,"04-dark-main.png"));
-                    Click(press,"Настройки");
+                    Require(dark,"main","Копировать текст");
+                    dark.CurrentMenu.Capture(Path.Combine(screenshots,"04-dark-main.png"));
+                    Click(dark,"Настройки");
                 }
                 if(tick==20)
                 {
-                    Require(press,"settings","Обновление");
-                    press.CurrentMenu.Capture(Path.Combine(screenshots,"05-dark-settings.png"));
-                    press.CurrentMenu.Dismiss();ShporaLog.Write("ui-test.menu.pass");
+                    Require(dark,"settings","Обновление");
+                    dark.CurrentMenu.Capture(Path.Combine(screenshots,"05-dark-settings.png"));
+                    dark.CurrentMenu.Dismiss();ShporaLog.Write("ui-test.menu.pass");
                 }
                 if(tick>=22)
                 {
                     bool found=false;
                     foreach(Form f in Application.OpenForms)
-                        if(f is Sheet && f.Visible && f.Text.IndexOf("полиграфиста",StringComparison.Ordinal)>=0) found=true;
-                    if(!found || !manager.Save()) failed=1;
+                        if(f is Sheet && f.Text.IndexOf("полиграфиста",StringComparison.Ordinal)>=0)found=true;
+                    if(found || !note.Visible || !dark.Visible || !manager.Save()) failed=1;
                     ShporaLog.Write("ui-test.idle ticks="+tick+" press.visible="+found);
+                    if(!found)ShporaLog.Write("ui-test.press.suppressed");
                     probe.Stop();
                     Application.Exit();
                 }
@@ -224,8 +232,8 @@ internal static class UiRegression
         ShporaLog.Write("ui-test.end code="+failed);
         string log=File.ReadAllText(ShporaLog.FilePath);
         if(!log.Contains("ui-test.update.reader") || !log.Contains("update.check.failed") ||
-           !log.Contains("save.ok") || !log.Contains("sheet.open kind=press") ||
-           !log.Contains("ui-test.idle ticks=22 press.visible=True") ||
+           !log.Contains("save.ok") || log.Contains("sheet.open kind=press") ||
+           !log.Contains("ui-test.idle ticks=22 press.visible=False") || !log.Contains("ui-test.press.suppressed") ||
            !log.Contains("ui-test.end code=0") || !log.Contains("ui-test.menu.pass")) failed=4;
         if(log.Contains("test note")) failed=5;
         if(failed==0)
@@ -234,8 +242,10 @@ internal static class UiRegression
             {
                 var serializer=new System.Xml.Serialization.XmlSerializer(typeof(List<SheetData>));
                 var restored=(List<SheetData>)serializer.Deserialize(f);
-                if(restored.Count!=2 || restored[0].Text!="test note" || !restored[1].IsPress ||
-                   string.IsNullOrEmpty(restored[1].PressValues)) failed=6;
+                if(restored.Count!=4 || restored[0].Text!="test note" || restored[1].Text!="test dark note" ||
+                   !restored[2].IsPress || restored[2].Closed || restored[2].PressValues!=sample[2].PressValues ||
+                   restored[2].PressToolsValues!="preview-parameters" || !restored[3].IsPress ||
+                   !restored[3].Closed || restored[3].ClosedAt!=1234 || restored[3].PressValues!="closed-press-parameters") failed=6;
             }
         }
         // Verify bounded rotation without generating thousands of entries.
