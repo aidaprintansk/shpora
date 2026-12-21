@@ -89,6 +89,13 @@ public class SheetData
     public bool RoundedCorners = false;
     public bool Closed = false;
     public long ClosedAt = 0;
+
+    // New root sheets only. Keep the legacy field initializers above for
+    // deserialization of old profiles whose XML may not contain colour fields.
+    internal static SheetData FreshLeaf()
+    {
+        return new SheetData { Paper=Color.FromArgb(242,237,215).ToArgb(),Ink=Color.FromArgb(69,10,70).ToArgb(),RoundedCorners=true };
+    }
 }
 
 public class SheetManager : ApplicationContext
@@ -326,7 +333,7 @@ public class SheetManager : ApplicationContext
             if (lastClosed != null) { Open(lastClosed); return; }
             if (lastOpen != null) parent = lastOpen;
         }
-        SheetData d = new SheetData();
+        SheetData d = SheetData.FreshLeaf();
         if (parent != null)
         {
             d.X = parent.X + 28; d.Y = parent.Y + 28;
@@ -617,6 +624,7 @@ public class Sheet : Form
         catch { hint.Show("Буфер обмена занят", button, 0, 25, 900); }
     }
     internal Color MenuInk { get { return editor.ForeColor; } }
+    internal bool Represents(SheetData item) { return Object.ReferenceEquals(data,item); }
     internal ModernSheetMenu CurrentMenu { get { return menu; } }
 
     void ShowMenu(object sender, EventArgs e)

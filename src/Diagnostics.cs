@@ -143,6 +143,30 @@ internal static class UiRegression
         });};
         if(dialog.ShowDialog(owner)!=DialogResult.Cancel||!captured)throw new IOException("Dialog close did not cancel");
     }
+    static void CheckFreshLeaf(SheetManager manager,SheetData parent,string path)
+    {
+        int count=manager.Data.Count;
+        manager.NewSheet(parent);
+        if(manager.Data.Count!=count+1)throw new IOException("New leaf missing");
+        SheetData created=manager.Data[count];
+        int paper=parent==null?Color.FromArgb(242,237,215).ToArgb():parent.Paper;
+        int ink=parent==null?Color.FromArgb(69,10,70).ToArgb():parent.Ink;
+        bool rounded=parent==null||parent.RoundedCorners;
+        if(created.Paper!=paper||created.Ink!=ink||created.RoundedCorners!=rounded)
+            throw new IOException("New leaf palette mismatch");
+        Sheet createdForm=null;
+        foreach(Form f in Application.OpenForms)
+        {
+            Sheet sh=f as Sheet;
+            if(sh!=null&&sh.Represents(created)){createdForm=sh;break;}
+        }
+        if(createdForm==null||createdForm.BackColor.ToArgb()!=paper||createdForm.MenuInk.ToArgb()!=ink)
+            throw new IOException("New leaf appearance mismatch");
+        if(path!=null)CaptureForm(createdForm,path);
+        createdForm.Close();
+        manager.Data.Remove(created);
+        if(!manager.Save())throw new IOException("Test profile save");
+    }
     internal static int Run()
     {
         // This directory belongs to the CI build, never the user's notes directory.
@@ -219,6 +243,9 @@ internal static class UiRegression
                             throw new IOException("Disabled press tool reopened");
                     dark.Size=new Size(376,520);
                     dark.Refresh();
+                    CheckFreshLeaf(manager,null,Path.Combine(screenshots,"11-fresh-leaf.png"));
+                    CheckFreshLeaf(manager,manager.Data[0],null);
+                    ShporaLog.Write("ui-test.default.palette.pass");
                     RequireSheetGlyphs(note);RequireSheetGlyphs(dark);
                     CaptureForm(note,Path.Combine(screenshots,"08-navigation-note.png"));
                     using(QrContactDialog contact=new QrContactDialog(new QrContact{First="Тест"},note.BackColor,note.MenuInk,note.Font))
@@ -312,7 +339,7 @@ internal static class UiRegression
            !log.Contains("update.manual.check.failed") || !log.Contains("ui-test.update.startup.pass") || !log.Contains("ui-test.update.manual.pass") ||
            !log.Contains("save.ok") || log.Contains("sheet.open kind=press") ||
            !log.Contains("ui-test.idle ticks=22 press.visible=False") || !log.Contains("ui-test.press.suppressed") ||
-           !log.Contains("ui-test.end code=0") || !log.Contains("ui-test.menu.pass") || !log.Contains("ui-test.navigation.pass")) failed=4;
+           !log.Contains("ui-test.end code=0") || !log.Contains("ui-test.menu.pass") || !log.Contains("ui-test.navigation.pass") || !log.Contains("ui-test.default.palette.pass")) failed=4;
         if(log.Contains("test note")) failed=5;
         if(failed==0)
         {
@@ -321,6 +348,7 @@ internal static class UiRegression
                 var serializer=new System.Xml.Serialization.XmlSerializer(typeof(List<SheetData>));
                 var restored=(List<SheetData>)serializer.Deserialize(f);
                 if(restored.Count!=4 || restored[0].Text!="test note" || restored[1].Text!="test dark note" ||
+                   restored[0].Paper!=sample[0].Paper || restored[0].Ink!=sample[0].Ink || restored[1].Paper!=sample[1].Paper || restored[1].Ink!=sample[1].Ink ||
                    !restored[2].IsPress || restored[2].Closed || restored[2].PressValues!=sample[2].PressValues ||
                    restored[2].PressToolsValues!="preview-parameters" || !restored[3].IsPress ||
                    !restored[3].Closed || restored[3].ClosedAt!=1234 || restored[3].PressValues!="closed-press-parameters") failed=6;
