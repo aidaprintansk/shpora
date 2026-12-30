@@ -324,8 +324,9 @@ sealed class ImageTick : CheckBox
     protected override void OnPaint(PaintEventArgs e)
     {
         Graphics g=e.Graphics;g.Clear(BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;
-        Color ink=ImageUi.Mix(BackColor,ForeColor,Enabled?.75:.35);int d=Math.Max(12,Math.Min(19,Height-6)),x=2,y=(Height-d)/2;
-        using(Pen p=new Pen(ink,1.6f)){p.StartCap=p.EndCap=LineCap.Round;g.DrawEllipse(p,x,y,d,d);if(Checked)g.DrawLines(p,new PointF[]{new PointF(x+d*.23f,y+d*.49f),new PointF(x+d*.46f,y+d*.79f),new PointF(x+d*1.04f,y-d*.06f)});}
+        Color ink=ImageUi.Mix(BackColor,ForeColor,Enabled?.75:.35);
+        int d=Math.Max(12,Math.Min(24,Height-2));
+        ShporaDesign.Draw(g,Checked?"checked":"unchecked",ShporaDesign.Centered(new RectangleF(0,0,d+4,Height),d),ink);
         ImageUi.DrawText(g,Text,Font,new Rectangle(d+10,0,Math.Max(1,Width-d-10),Height),Enabled?ForeColor:ink,TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis);
         if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,ClientRectangle);
     }
@@ -367,6 +368,11 @@ sealed class ImageFileCard : Control
     int offset, selected=-1; public bool Busy;
     public int SelectedIndex{get{return selected;}set{selected=Rows.Count==0?-1:Math.Max(0,Math.Min(Rows.Count-1,value));if(selected>=0){if(selected<offset)offset=selected;else if(selected>=offset+VisibleRows)offset=selected-VisibleRows+1;}Invalidate();if(SelectionChanged!=null)SelectionChanged();}}
     public ImageFileCard(){SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw|ControlStyles.Selectable,true);TabStop=true;AccessibleName="Загрузка и список изображений";}
+    int HeaderClearWidth{get{return Math.Min(Math.Max(60,TextRenderer.MeasureText("Очистить",Font).Width+12),Math.Max(60,Width/2));}}
+    int HeaderActionWidth{get{return Math.Max(30,Font.Height+10);}}
+    int HeaderClearX{get{return Width-HeaderClearWidth;}}
+    int HeaderAddX{get{return HeaderClearX-HeaderActionWidth;}}
+    int HeaderRemoveX{get{return HeaderAddX-HeaderActionWidth;}}
     int Row{get{return Math.Max(Font.Height+4,20);}}
     int VisibleRows{get{return Math.Max(1,(Height-35)/Row);}}
     public void SetRows(List<string> rows,List<string> stats){Rows=rows;Stats=stats;Details=new List<string>(rows);offset=0;SelectedIndex=rows.Count==0?-1:0;Invalidate();}
@@ -378,7 +384,7 @@ sealed class ImageFileCard : Control
     {
         base.OnMouseDown(e);if(Busy||e.Button!=MouseButtons.Left)return;Focus();
         if(Rows.Count==0){if(AddRequested!=null)AddRequested();return;}
-        if(e.Y<30){if(e.X>Width-30){if(ClearRequested!=null)ClearRequested();}else if(e.X>Width-60){if(AddRequested!=null)AddRequested();}else if(e.X>Width-90){if(selected>=0&&RemoveRequested!=null)RemoveRequested();}return;}
+        if(e.Y<30){if(e.X>=HeaderClearX){if(ClearRequested!=null)ClearRequested();}else if(e.X>=HeaderAddX){if(AddRequested!=null)AddRequested();}else if(e.X>=HeaderRemoveX){if(selected>=0&&RemoveRequested!=null)RemoveRequested();}return;}
         if(e.X>Width-14&&Rows.Count>VisibleRows){offset=Math.Max(0,Math.Min(Rows.Count-VisibleRows,(e.Y-32)*(Rows.Count-VisibleRows)/Math.Max(1,Height-36)));Invalidate();return;}
         int i=offset+(e.Y-30)/Row;if(i>=0&&i<Rows.Count)SelectedIndex=i;
     }
@@ -394,8 +400,14 @@ sealed class ImageFileCard : Control
             using(Pen pen=new Pen(ForeColor,2)){pen.StartCap=pen.EndCap=LineCap.Round;g.DrawEllipse(pen,x-r,y-r,d,d);g.DrawLine(pen,x,y-r*.60f,x,y+r*.49f);g.DrawLines(pen,new PointF[]{new PointF(x-r*.43f,y+r*.04f),new PointF(x,y+r*.49f),new PointF(x+r*.43f,y+r*.04f)});g.DrawLine(pen,x-r*.58f,y+r*.50f,x+r*.58f,y+r*.50f);}
             ImageUi.DrawText(g,"Перетащите изображения\nили нажмите для загрузки",Font,new Rectangle(8,y+d/2+3,Width-16,Math.Max(Font.Height*2+2,Height-y-d/2-7)),ForeColor,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.WordBreak);return;
         }
-        ImageUi.DrawText(g,"Файлов: "+Rows.Count,Font,new Rectangle(11,2,Math.Max(1,Width-102),26),ForeColor,TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
-        using(Pen pen=new Pen(ForeColor,1.6f)){pen.StartCap=pen.EndCap=LineCap.Round;int x=Width-16,y=15;g.DrawLine(pen,x-5,y-5,x+5,y+5);g.DrawLine(pen,x-5,y+5,x+5,y-5);x-=30;g.DrawLine(pen,x-5,y,x+5,y);g.DrawLine(pen,x,y-5,x,y+5);x-=30;g.DrawLine(pen,x-7,y-5,x+7,y-5);g.DrawLine(pen,x-3,y-8,x+3,y-8);g.DrawLines(pen,new Point[]{new Point(x-5,y-3),new Point(x-4,y+7),new Point(x+4,y+7),new Point(x+5,y-3)});g.DrawLine(pen,x-1,y-2,x-1,y+4);g.DrawLine(pen,x+1,y-2,x+1,y+4);}
+        ImageUi.DrawText(g,"Файлов: "+Rows.Count,Font,new Rectangle(11,2,Math.Max(1,HeaderRemoveX-15),26),ForeColor,TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis);
+        var addBox=new RectangleF(HeaderAddX,0,HeaderActionWidth,30);
+        var removeBox=new RectangleF(HeaderRemoveX,0,HeaderActionWidth,30);
+        float glyphSize=24*ShporaDesign.Dpi(g);
+        Color actionInk=Busy?ImageUi.Mix(surface,ForeColor,.35):ForeColor;
+        ShporaDesign.Draw(g,"add",ShporaDesign.Centered(addBox,glyphSize),actionInk);
+        ShporaDesign.Draw(g,"close",ShporaDesign.Centered(removeBox,glyphSize),selected>=0?actionInk:ImageUi.Mix(surface,ForeColor,.35));
+        ImageUi.DrawText(g,"Очистить",Font,new Rectangle(HeaderClearX,0,Math.Max(1,HeaderClearWidth-5),30),actionInk,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis);
         offset=Math.Max(0,Math.Min(offset,Math.Max(0,Rows.Count-VisibleRows)));
         for(int k=0;k<VisibleRows&&offset+k<Rows.Count;k++){int i=offset+k;Rectangle r=new Rectangle(7,30+k*Row,Math.Max(1,Width-24),Row);if(i==selected)using(Brush b=new SolidBrush(ImageUi.Mix(surface,ForeColor,.12)))using(GraphicsPath p=PickerRoundButton.Shape(r,4))g.FillPath(b,p);r.Inflate(-4,0);
             string stats=i<Stats.Count?Stats[i]:"";

@@ -92,9 +92,14 @@ public class SheetData
 
     // New root sheets only. Keep the legacy field initializers above for
     // deserialization of old profiles whose XML may not contain colour fields.
+    internal string DesignKind
+    {
+        get { return IsPress?"press":IsImageOptimizer?"image":IsQr?"qr":IsChecklist?"list":IsDoom?"game":IsPicker?"picker":IsCalculator?"calc":"note"; }
+    }
     internal static SheetData FreshLeaf()
     {
-        return new SheetData { Paper=Color.FromArgb(242,237,215).ToArgb(),Ink=Color.FromArgb(69,10,70).ToArgb(),RoundedCorners=true };
+        var palette=ShporaDesign.Palette("note");
+        return new SheetData { Paper=palette.Paper.ToArgb(),Ink=palette.Ink.ToArgb(),RoundedCorners=true };
     }
 }
 
@@ -349,6 +354,13 @@ public class SheetManager : ApplicationContext
         d.IsQr = qr;
         d.IsImageOptimizer = image;
         d.IsPress = press;
+        // A newly created tool uses its own palette, except when continuing the
+        // same type (preserve the user's chosen colours). Existing XML is unchanged.
+        if(d.DesignKind!="note"&&(parent==null||parent.DesignKind!=d.DesignKind))
+        {
+            var palette=ShporaDesign.Palette(d.DesignKind);
+            if(palette!=null){d.Paper=palette.Paper.ToArgb();d.Ink=palette.Ink.ToArgb();}
+        }
         if (press) { d.W = 444; d.H = 608; d.RoundedCorners = true; }
         if(image){d.W=430;d.H=495;d.RoundedCorners=true;}
         if (doom && parent != null && parent.IsDoom) { d.DoomExecutable = parent.DoomExecutable; d.DoomWad = parent.DoomWad; }
@@ -762,7 +774,7 @@ public class Sheet : Form
                     if(d.IsQr)caption="QR: "+(d.QrVCard&&d.QrContactData!=null?d.QrContactData.DisplayName:(String.IsNullOrWhiteSpace(d.QrText)?"пустой":d.QrText.Replace("\r"," ").Replace("\n"," ")));
                     if(d.IsChecklist)caption="Чек-лист: "+(String.IsNullOrWhiteSpace(d.ChecklistTitle)?"без названия":d.ChecklistTitle);
                     if(caption.Length>100)caption=caption.Substring(0,100)+"…";
-                    popup.Row(caption,delegate {popup.Run(delegate {manager.Open(item);});},"note",true,false);
+                    popup.Row(caption,delegate {popup.Run(delegate {manager.Open(item);});},item.DesignKind,true,false);
                 }
                 if(!any)popup.Footer("Закрытых листков нет");
                 return;
@@ -774,7 +786,7 @@ public class Sheet : Form
                 popup.Row("Закрытые листки",delegate {popup.Navigate("closed");});
                 string copyLabel=CopyLabel();
                 if(copyLabel!=null)popup.Row(copyLabel,delegate {popup.Run(delegate {CopyText(false);});},"copy",true,false);
-                popup.Row("Журнал логов",delegate {popup.Run(ShporaLog.Open);},"log",true,false);
+                popup.Row("Журнал логов",delegate {popup.Run(ShporaLog.Open);});
                 popup.Row("Закрыть листок",delegate {popup.Run(Close);});
                 return;
         }
@@ -1332,16 +1344,7 @@ sealed class ChecklistMark : CheckBox
     protected override void OnPaint(PaintEventArgs e)
     {
         Graphics g=e.Graphics;g.Clear(BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;
-        int n=Math.Max(4,Math.Min(Width,Height)-9);
-        Rectangle r=new Rectangle((Width-n)/2,(Height-n)/2,n,n);
-        float stroke=Math.Max(1.3f,n/11f);
-        using(Pen pen=new Pen(ForeColor,stroke))g.DrawEllipse(pen,r);
-        if(Checked)using(Pen tick=new Pen(ForeColor,stroke))
-        {
-            tick.StartCap=tick.EndCap=LineCap.Round;tick.LineJoin=LineJoin.Round;
-            g.DrawLines(tick,new PointF[]{new PointF(r.Left+n*.25f,r.Top+n*.42f),
-                new PointF(r.Left+n*.45f,r.Top+n*.79f),new PointF(r.Left+n*.96f,r.Top-n*.04f)});
-        }
+        ShporaDesign.Draw(g,Checked?"checked":"unchecked",ShporaDesign.Centered(ClientRectangle,24*ShporaDesign.Dpi(g)),ForeColor);
         if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,ClientRectangle);
     }
 }
@@ -1359,22 +1362,8 @@ sealed class ChecklistAction : Button
     protected override void OnPaint(PaintEventArgs e)
     {
         Graphics g=e.Graphics;g.Clear(BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;
-        float cx=Width/2f,cy=Height/2f,n=Math.Max(3f,Math.Min(Width,Height)*.24f);
         Color color=Enabled?ForeColor:Color.FromArgb((ForeColor.R+BackColor.R*3)/4,(ForeColor.G+BackColor.G*3)/4,(ForeColor.B+BackColor.B*3)/4);
-        using(Pen pen=new Pen(color,Math.Max(1.3f,n*.25f)))
-        {
-            pen.StartCap=pen.EndCap=LineCap.Round;pen.LineJoin=LineJoin.Round;
-            if(kind==0)
-            {
-                g.DrawLine(pen,cx-n,cy-n,cx+n,cy+n);
-                g.DrawLine(pen,cx-n,cy+n,cx+n,cy-n);
-            }
-            else
-            {
-                float d=kind==1?1f:-1f;
-                g.DrawLines(pen,new PointF[]{new PointF(cx-n,cy+d*n*.65f),new PointF(cx,cy-d*n*.65f),new PointF(cx+n,cy+d*n*.65f)});
-            }
-        }
+        ShporaDesign.Draw(g,kind==0?"close":kind==1?"up":"down",ShporaDesign.Centered(ClientRectangle,24*ShporaDesign.Dpi(g)),color);
         if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,ClientRectangle);
     }
 }
@@ -2694,6 +2683,7 @@ static class Program
 {
     static int SelfTest()
     {
+        if(!ShporaDesign.SelfTest()) return 21;
         if (PickerPane.HexCode(Color.FromArgb(26, 43, 252)) != "#1A2BFC") return 8;
         if (PickerPane.HistoryRows(20, 200, 25) != 3 || PickerPane.HistoryRows(4, 200, 25) != 1 || PickerPane.HistoryRows(0, 100, 25) != 0) return 10;
         if (ExpressionCalculator.Evaluate("2+3*4") != 14m ||

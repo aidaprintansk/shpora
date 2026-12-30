@@ -302,15 +302,15 @@ internal sealed class MenuTile : Button
             }
             else
             {
-                if(icon!="checked"&&icon!="unchecked")
+                var style=ShporaDesign.Palette(icon);
+                Color glyphInk=fg;
+                if(style!=null)
                 {
                     using(GraphicsPath path=ModernSheetMenu.Round(new Rectangle(start,top,side,side),Px(8)))
-                    using(Brush brush=new SolidBrush(hover))g.FillPath(brush,path);
+                    using(Brush brush=new SolidBrush(style.Paper))g.FillPath(brush,path);
+                    glyphInk=Enabled?style.Ink:ModernSheetMenu.Blend(style.Paper,style.Ink,38);
                 }
-                var saved=g.Save();g.TranslateTransform(start,top);g.ScaleTransform(side/32f,side/32f);
-                using(Pen pen=new Pen(fg,1.7f))
-                {pen.StartCap=pen.EndCap=LineCap.Round;pen.LineJoin=LineJoin.Round;DrawIcon(g,pen,icon);}
-                g.Restore(saved);
+                ShporaDesign.Draw(g,icon,ShporaDesign.Centered(new RectangleF(start,top,side,side),Px(24)),glyphInk);
             }
             start+=side+Px(10);
         }
@@ -318,43 +318,7 @@ internal sealed class MenuTile : Button
         flags|=left||icon!=null?TextFormatFlags.Left:TextFormatFlags.HorizontalCenter;
         TextRenderer.DrawText(g,Text,Font,new Rectangle(start,0,Math.Max(1,Width-start-Px(10)),Height),fg,flags);
     }
-    static void DrawIcon(Graphics g,Pen p,string name)
-    {
-        switch(name)
-        {
-            case "press":
-                g.DrawRectangle(p,9,5,14,9);g.DrawRectangle(p,6,12,20,10);g.DrawRectangle(p,10,19,12,8);g.DrawLine(p,11,23,21,23);g.DrawLine(p,22,16,24,16);break;
-            case "image":
-                g.DrawRectangle(p,6,7,20,18);g.DrawEllipse(p,10,10,4,4);
-                g.DrawLines(p,new Point[]{new Point(7,22),new Point(14,15),new Point(18,19),new Point(21,16),new Point(25,21)});break;
-            case "qr":
-                g.DrawRectangle(p,6,6,7,7);g.DrawRectangle(p,19,6,7,7);g.DrawRectangle(p,6,19,7,7);
-                g.DrawLine(p,19,18,19,22);g.DrawLine(p,19,22,23,22);g.DrawLine(p,23,22,23,26);g.DrawLine(p,26,17,26,19);g.DrawLine(p,17,26,19,26);break;
-            case "list":
-                for(int i=0;i<3;i++){int y=7+i*8;g.DrawLines(p,new Point[]{new Point(6,y+2),new Point(8,y+4),new Point(12,y)});g.DrawLine(p,16,y+2,26,y+2);}break;
-            case "calc":
-                g.DrawRectangle(p,8,4,16,24);g.DrawRectangle(p,11,7,10,5);
-                for(int y=16;y<=24;y+=4)for(int x=12;x<=20;x+=4)g.DrawLine(p,x,y,x+.7f,y);break;
-            case "picker":
-                g.DrawLines(p,new Point[]{new Point(10,25),new Point(7,25),new Point(7,22),new Point(18,11),new Point(22,15),new Point(10,25)});
-                g.DrawLines(p,new Point[]{new Point(17,10),new Point(21,6),new Point(26,11),new Point(22,15)});break;
-            case "game":
-                g.DrawArc(p,4,9,24,16,180,180);g.DrawArc(p,4,16,10,9,0,180);g.DrawArc(p,18,16,10,9,0,180);
-                g.DrawLine(p,14,21,18,21);g.DrawLine(p,8,16,14,16);g.DrawLine(p,11,13,11,19);
-                g.DrawEllipse(p,21,14,1.5f,1.5f);g.DrawEllipse(p,24,17,1.5f,1.5f);break;
-            case "checked":
-            case "unchecked":
-                g.DrawEllipse(p,7,7,18,18);
-                if(name=="checked")g.DrawLines(p,new Point[]{new Point(11,16),new Point(15,20),new Point(23,10)});break;
-            case "copy":
-                g.DrawRectangle(p,7,6,13,16);g.DrawRectangle(p,12,11,13,16);break;
-            case "note":
-                g.DrawRectangle(p,8,5,16,22);g.DrawLine(p,11,10,21,10);g.DrawLine(p,11,15,21,15);g.DrawLine(p,11,20,17,20);break;
-            case "log":
-                g.DrawRectangle(p,7,5,18,22);for(int y=10;y<=22;y+=4)g.DrawLine(p,11,y,21,y);break;
-            default:g.DrawRectangle(p,8,8,16,16);break;
-        }
-    }
+
 }
 
 
@@ -404,22 +368,8 @@ internal sealed class NavigationButton : Button
         }
         Color ink=Enabled?ForeColor:ModernSheetMenu.Blend(BackColor,ForeColor,38);
         float x=Width/2f,y=Height/2f;
-        using(Pen p=new Pen(ink,Math.Max(1f,1.7f*s)))
-        {
-            p.StartCap=LineCap.Round;p.EndCap=LineCap.Round;p.LineJoin=LineJoin.Round;
-            switch(Glyph)
-            {
-                case NavigationGlyph.Minimize:
-                    g.DrawLine(p,x-5*s,y+4*s,x+5*s,y+4*s);break;
-                case NavigationGlyph.Settings:
-                    g.DrawEllipse(p,x-4.5f*s,y-4.5f*s,9*s,9*s);break;
-                case NavigationGlyph.Back:
-                    g.DrawLines(p,new PointF[]{new PointF(x+2.25f*s,y-4.5f*s),new PointF(x-2.25f*s,y),new PointF(x+2.25f*s,y+4.5f*s)});break;
-                case NavigationGlyph.Close:
-                    g.DrawLine(p,x-4.5f*s,y-4.5f*s,x+4.5f*s,y+4.5f*s);
-                    g.DrawLine(p,x-4.5f*s,y+4.5f*s,x+4.5f*s,y-4.5f*s);break;
-            }
-        }
+        string id=Glyph==NavigationGlyph.Settings?"menu":Glyph==NavigationGlyph.Minimize?"minimize":Glyph==NavigationGlyph.Back?"back":"close";
+        ShporaDesign.Draw(g,id,new RectangleF(x-12*s,y-12*s,24*s,24*s),ink);
     }
 }
 

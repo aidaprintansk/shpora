@@ -167,6 +167,40 @@ internal static class UiRegression
         manager.Data.Remove(created);
         if(!manager.Save())throw new IOException("Test profile save");
     }
+    static Sheet FindSheet(SheetData data)
+    {
+        foreach(Form f in Application.OpenForms)
+        { Sheet sh=f as Sheet;if(sh!=null&&sh.Represents(data))return sh; }
+        throw new IOException("Missing tool sheet");
+    }
+    static void CheckToolDefaults(SheetManager manager,SheetData parent,string screenshots)
+    {
+        string[] ids={"calc","picker","qr","list","image","game"};
+        Action<SheetData>[] create={manager.NewCalculator,manager.NewPicker,manager.NewQr,manager.NewChecklist,manager.NewImageOptimizer,manager.NewDoom};
+        for(int i=0;i<ids.Length;i++)
+        {
+            int count=manager.Data.Count;
+            create[i](parent);
+            if(manager.Data.Count!=count+1)throw new IOException("Tool not created: "+ids[i]);
+            SheetData data=manager.Data[count];
+            var style=ShporaDesign.Palette(ids[i]);
+            Sheet sheet=FindSheet(data);
+            if(data.DesignKind!=ids[i]||data.Paper!=style.Paper.ToArgb()||data.Ink!=style.Ink.ToArgb()||
+               sheet.BackColor.ToArgb()!=data.Paper||sheet.MenuInk.ToArgb()!=data.Ink)
+                throw new IOException("Tool palette: "+ids[i]);
+            sheet.Refresh();
+            CaptureForm(sheet,Path.Combine(screenshots,"12-tool-"+ids[i]+".png"));
+            sheet.Close();
+            data.Paper=Color.FromArgb(240,230,224).ToArgb();
+            data.Ink=Color.FromArgb(47,51,59).ToArgb();
+            manager.Open(data);sheet=FindSheet(data);
+            if(sheet.BackColor.ToArgb()!=data.Paper||sheet.MenuInk.ToArgb()!=data.Ink)
+                throw new IOException("Custom colour lost: "+ids[i]);
+            sheet.Close();manager.Data.Remove(data);
+        }
+        if(!manager.Save())throw new IOException("Tool test profile save");
+        ShporaLog.Write("ui-test.tool.palette.pass");
+    }
     internal static int Run()
     {
         // This directory belongs to the CI build, never the user's notes directory.
@@ -246,6 +280,7 @@ internal static class UiRegression
                     CheckFreshLeaf(manager,null,Path.Combine(screenshots,"11-fresh-leaf.png"));
                     CheckFreshLeaf(manager,manager.Data[0],null);
                     ShporaLog.Write("ui-test.default.palette.pass");
+                    CheckToolDefaults(manager,manager.Data[0],screenshots);
                     RequireSheetGlyphs(note);RequireSheetGlyphs(dark);
                     CaptureForm(note,Path.Combine(screenshots,"08-navigation-note.png"));
                     using(QrContactDialog contact=new QrContactDialog(new QrContact{First="Тест"},note.BackColor,note.MenuInk,note.Font))
@@ -339,7 +374,7 @@ internal static class UiRegression
            !log.Contains("update.manual.check.failed") || !log.Contains("ui-test.update.startup.pass") || !log.Contains("ui-test.update.manual.pass") ||
            !log.Contains("save.ok") || log.Contains("sheet.open kind=press") ||
            !log.Contains("ui-test.idle ticks=22 press.visible=False") || !log.Contains("ui-test.press.suppressed") ||
-           !log.Contains("ui-test.end code=0") || !log.Contains("ui-test.menu.pass") || !log.Contains("ui-test.navigation.pass") || !log.Contains("ui-test.default.palette.pass")) failed=4;
+           !log.Contains("ui-test.end code=0") || !log.Contains("ui-test.menu.pass") || !log.Contains("ui-test.navigation.pass") || !log.Contains("ui-test.default.palette.pass") || !log.Contains("ui-test.tool.palette.pass")) failed=4;
         if(log.Contains("test note")) failed=5;
         if(failed==0)
         {
