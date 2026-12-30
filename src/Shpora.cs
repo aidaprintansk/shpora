@@ -40,6 +40,8 @@ public class SheetData
     public string Text = "";
     public bool IsCalculator = false;
     public bool IsPicker = false;
+    public bool IsPalettes = false;
+    public int PaletteMode=0, PalettePreset=0, PaletteHarmony=0, PaletteBase=unchecked((int)0xFF52799A);
     public bool IsDoom = false;
     public bool IsChecklist = false;
     public bool IsQr = false;
@@ -94,7 +96,7 @@ public class SheetData
     // deserialization of old profiles whose XML may not contain colour fields.
     internal string DesignKind
     {
-        get { return IsPress?"press":IsImageOptimizer?"image":IsQr?"qr":IsChecklist?"list":IsDoom?"game":IsPicker?"picker":IsCalculator?"calc":"note"; }
+        get { return IsPress?"press":IsImageOptimizer?"image":IsQr?"qr":IsChecklist?"list":IsDoom?"game":IsPalettes?"palettes":IsPicker?"picker":IsCalculator?"calc":"note"; }
     }
     internal static SheetData FreshLeaf()
     {
@@ -309,6 +311,7 @@ public class SheetManager : ApplicationContext
     public void NewSheet(SheetData parent) { NewLeaf(parent, false, false); }
     public void NewCalculator(SheetData parent) { NewLeaf(parent, true, false); }
     public void NewPicker(SheetData parent) { NewLeaf(parent, false, true); }
+    public void NewPalettes(SheetData parent) { NewLeaf(parent, false, false, palettes: true); }
     public void NewDoom(SheetData parent) { NewLeaf(parent, false, false, true); }
     public void NewChecklist(SheetData parent) { NewLeaf(parent, false, false, false, true); }
     public void NewQr(SheetData parent) { NewLeaf(parent, false, false, false, false, true); }
@@ -320,20 +323,20 @@ public class SheetManager : ApplicationContext
         NewLeaf(parent, false, false, false, false, false, true);
     }
     public void NewPress(SheetData parent) { if (PressAvailable) NewLeaf(parent, false, false, press: true); }
-    void NewLeaf(SheetData parent, bool calculator, bool picker, bool doom = false, bool checklist = false, bool qr = false, bool image = false, bool press = false)
+    void NewLeaf(SheetData parent, bool calculator, bool picker, bool doom = false, bool checklist = false, bool qr = false, bool image = false, bool press = false, bool palettes = false)
     {
-        if (checklist || qr)
+        if (checklist || qr || palettes)
         {
             // Always create a new list; closed lists are restored by name from the standard menu.
             for (int i = Data.Count - 1; i >= 0; i--)
-                if (checklist ? Data[i].IsChecklist : Data[i].IsQr) { parent = Data[i]; break; }
+                if (checklist ? Data[i].IsChecklist : qr ? Data[i].IsQr : Data[i].IsPalettes) { parent = Data[i]; break; }
         }
         if (calculator || picker || doom || press)
         {
             SheetData lastClosed = null, lastOpen = null;
             foreach (SheetData item in Data)
             {
-                if (item.IsCalculator != calculator || item.IsPicker != picker || item.IsDoom != doom || item.IsChecklist != checklist || item.IsQr != qr || item.IsImageOptimizer != image || item.IsPress != press) continue;
+                if (item.IsCalculator != calculator || item.IsPicker != picker || item.IsDoom != doom || item.IsChecklist != checklist || item.IsQr != qr || item.IsImageOptimizer != image || item.IsPress != press || item.IsPalettes != palettes) continue;
                 if (item.Closed)
                 {
                     if (lastClosed == null || item.ClosedAt > lastClosed.ClosedAt) lastClosed = item;
@@ -354,6 +357,7 @@ public class SheetManager : ApplicationContext
         }
         d.IsCalculator = calculator;
         d.IsPicker = picker;
+        d.IsPalettes = palettes;
         d.IsDoom = doom;
         d.IsChecklist = checklist;
         d.IsQr = qr;
@@ -370,6 +374,7 @@ public class SheetManager : ApplicationContext
         if(image){d.W=430;d.H=420;d.RoundedCorners=true;}
         if (doom && parent != null && parent.IsDoom) { d.DoomExecutable = parent.DoomExecutable; d.DoomWad = parent.DoomWad; }
         if (calculator) { d.W = Math.Max(240, d.W); d.H = Math.Max(285, d.H); }
+        if (palettes) { d.W=parent!=null&&parent.IsPalettes?Math.Max(400,d.W):430; d.H=parent!=null&&parent.IsPalettes?Math.Max(235,d.H):240; }
         if (picker) { d.W = Math.Max(265, d.W); d.H = parent!=null&&parent.IsPicker?Math.Max(150,d.H):150; }
         if (qr) { d.W = Math.Max(360, d.W); d.H = parent!=null&&parent.IsQr?Math.Max(420,d.H):420; }
         if (checklist) { d.W = Math.Max(300, d.W); d.H = Math.Max(250, d.H); }
@@ -484,6 +489,7 @@ public class Sheet : Form
     readonly RichTextBox editor = new RichTextBox();
     readonly CalculatorPane calculator;
     readonly PickerPane picker;
+    readonly PalettePane palettes;
     readonly DoomPane doom;
     readonly ChecklistPane checklist;
     readonly QrPane qr;
@@ -497,13 +503,13 @@ public class Sheet : Form
     public Sheet(SheetManager m, SheetData d)
     {
         manager = m; data = d;
-        if(d.IsPress || d.IsQr || d.IsImageOptimizer)SetStyle(ControlStyles.ResizeRedraw|ControlStyles.OptimizedDoubleBuffer|ControlStyles.AllPaintingInWmPaint,true);
-        Text = d.IsPress ? "Шпора — Калькулятор полиграфиста" : d.IsImageOptimizer ? "Шпора — Оптимизатор изображений" : d.IsQr ? "Шпора — QR" : d.IsChecklist ? "Шпора — " + (String.IsNullOrWhiteSpace(d.ChecklistTitle) ? "Чек-лист" : d.ChecklistTitle) : d.IsDoom ? "Шпора — DOOM" : (d.IsPicker ? "Шпора — Picker" : (d.IsCalculator ? "Шпора — калькулятор" : "Шпора"));
+        if(d.IsPress || d.IsQr || d.IsImageOptimizer || d.IsPalettes)SetStyle(ControlStyles.ResizeRedraw|ControlStyles.OptimizedDoubleBuffer|ControlStyles.AllPaintingInWmPaint,true);
+        Text = d.IsPalettes ? "Шпора — Палитры" : d.IsPress ? "Шпора — Калькулятор полиграфиста" : d.IsImageOptimizer ? "Шпора — Оптимизатор изображений" : d.IsQr ? "Шпора — QR" : d.IsChecklist ? "Шпора — " + (String.IsNullOrWhiteSpace(d.ChecklistTitle) ? "Чек-лист" : d.ChecklistTitle) : d.IsDoom ? "Шпора — DOOM" : (d.IsPicker ? "Шпора — Picker" : (d.IsCalculator ? "Шпора — калькулятор" : "Шпора"));
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
         TopMost = true;
         ShowInTaskbar = true;
-        MinimumSize = d.IsPress ? new Size(376,520) : d.IsImageOptimizer ? new Size(365,400) : d.IsQr ? new Size(310, 360) : d.IsChecklist ? new Size(240, 190) : d.IsDoom ? new Size(280, 140) : (d.IsPicker ? new Size(160, 82) : (d.IsCalculator ? new Size(210, 250) : new Size(130, 85)));
+        MinimumSize = d.IsPalettes ? new Size(340,200) : d.IsPress ? new Size(376,520) : d.IsImageOptimizer ? new Size(365,400) : d.IsQr ? new Size(310, 360) : d.IsChecklist ? new Size(240, 190) : d.IsDoom ? new Size(280, 140) : (d.IsPicker ? new Size(160, 82) : (d.IsCalculator ? new Size(210, 250) : new Size(130, 85)));
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Bounds = new Rectangle(d.X, d.Y, Math.Max(MinimumSize.Width, d.W), Math.Max(MinimumSize.Height, d.H));
         bool visible = false;
@@ -521,8 +527,9 @@ public class Sheet : Form
         editor.Multiline = true; editor.WordWrap = true;
         editor.ScrollBars = RichTextBoxScrollBars.Vertical;
         editor.DetectUrls = false; editor.AcceptsTab = true;
-        editor.Text = d.IsCalculator || d.IsPicker || d.IsDoom || d.IsChecklist || d.IsQr || d.IsImageOptimizer || d.IsPress ? "" : (d.Text ?? "");
+        editor.Text = d.IsCalculator || d.IsPicker || d.IsDoom || d.IsChecklist || d.IsQr || d.IsImageOptimizer || d.IsPress || d.IsPalettes ? "" : (d.Text ?? "");
         if (d.IsCalculator) calculator = new CalculatorPane(d, manager.QueueSave, delegate(bool selection) { CopyText(selection); });
+        if (d.IsPalettes) palettes = new PalettePane(d, manager.QueueSave);
         if (d.IsPicker) picker = new PickerPane(d, SelectScreenColor, manager.Save);
         if (d.IsDoom) doom = new DoomPane(d, manager.Save);
         if (d.IsChecklist) checklist = new ChecklistPane(d, manager.QueueSave, delegate { Text = "Шпора — " + (String.IsNullOrWhiteSpace(d.ChecklistTitle) ? "Чек-лист" : d.ChecklistTitle); });
@@ -543,6 +550,7 @@ public class Sheet : Form
         else if (qr != null) Controls.Add(qr);
         else if (checklist != null) Controls.Add(checklist);
         else if (doom != null) Controls.Add(doom);
+        else if (palettes != null) Controls.Add(palettes);
         else if (picker != null) Controls.Add(picker);
         else if (calculator != null) Controls.Add(calculator);
         else Controls.Add(editor);
@@ -565,7 +573,7 @@ public class Sheet : Form
             if(menu!=null&&!menu.IsDisposed)menu.Dismiss();
             ShporaLog.Write("sheet.closing kind="+ShporaLog.Kind(data)+" reason="+e.CloseReason);
             if (doom != null) doom.BeforeSheetClose();
-            RememberBounds(); if (calculator == null && picker == null && doom == null && checklist == null && qr == null && imageOptimizer == null && pressPane == null) data.Text = editor.Text;
+            RememberBounds(); if (calculator == null && picker == null && doom == null && checklist == null && qr == null && imageOptimizer == null && pressPane == null && palettes == null) data.Text = editor.Text;
             if (e.CloseReason == CloseReason.UserClosing && !manager.IsUpdating && !manager.IsExiting)
             { data.Closed = true; data.ClosedAt = DateTime.Now.Ticks; }
             manager.Save();
@@ -573,11 +581,11 @@ public class Sheet : Form
         FormClosed += delegate
         {
             if (menu != null && !menu.IsDisposed) menu.Dismiss();
-            if (calculator != null || picker != null || doom != null || checklist != null || qr != null || imageOptimizer != null || pressPane != null) editor.Dispose();
+            if (calculator != null || picker != null || doom != null || checklist != null || qr != null || imageOptimizer != null || pressPane != null || palettes != null) editor.Dispose();
             hint.Dispose();
             manager.Closed(data);
         };
-        Shown += delegate { if (pressPane != null) pressPane.FocusInput(); else if (imageOptimizer != null) imageOptimizer.FocusInput(); else if (qr != null) qr.FocusInput(); else if (checklist != null) checklist.FocusInput(); else if (doom != null) doom.Focus(); else if (picker != null) picker.Focus(); else if (calculator != null) calculator.FocusInput(); else editor.Focus(); };
+        Shown += delegate { if (pressPane != null) pressPane.FocusInput(); else if (imageOptimizer != null) imageOptimizer.FocusInput(); else if (qr != null) qr.FocusInput(); else if (checklist != null) checklist.FocusInput(); else if (doom != null) doom.Focus(); else if (palettes != null) palettes.FocusInput(); else if (picker != null) picker.Focus(); else if (calculator != null) calculator.FocusInput(); else editor.Focus(); };
     }
     void RepositionControls()
     {
@@ -587,6 +595,7 @@ public class Sheet : Form
         else if (qr != null) qr.Bounds = content;
         else if (checklist != null) checklist.Bounds = content;
         else if (doom != null) doom.Bounds = content;
+        else if (palettes != null) palettes.Bounds = content;
         else if (picker != null) picker.Bounds = content;
         else if (calculator != null) calculator.Bounds = content;
         else editor.Bounds = content;
@@ -613,6 +622,7 @@ public class Sheet : Form
             calculator.ApplyStyle(BackColor, editor.ForeColor, editor.Font);
             MinimumSize = calculator.MinimumLeafSize;
         }
+        if (palettes != null) { palettes.ApplyStyle(BackColor,editor.ForeColor,editor.Font); MinimumSize=palettes.MinimumLeafSize; }
         if (picker != null)
         {
             picker.ApplyStyle(BackColor, editor.ForeColor, editor.Font);
@@ -633,7 +643,7 @@ public class Sheet : Form
         if (doom != null || imageOptimizer != null) return;
         if (pressPane != null) { pressPane.CopyResult(); return; }
         if (qr != null) { qr.CopyImage(); return; }
-        string text = checklist != null ? checklist.CopyContent() : picker != null ? PickerPane.HexCode(Color.FromArgb(data.PickedColor)) : calculator == null ?
+        string text = palettes != null ? palettes.CopyContent() : checklist != null ? checklist.CopyContent() : picker != null ? PickerPane.HexCode(Color.FromArgb(data.PickedColor)) : calculator == null ?
             (selection && editor.SelectionLength > 0 ? editor.SelectedText : editor.Text) :
             (selection && calculator.Input.SelectionLength > 0 ? calculator.Input.SelectedText : data.CalcResult);
         if (String.IsNullOrEmpty(text)) return;
@@ -706,7 +716,7 @@ public class Sheet : Form
     string CopyLabel()
     {
         // Value-centric tools expose copying on their actual values, not a second menu command.
-        if(doom!=null||imageOptimizer!=null||picker!=null||calculator!=null)return null;
+        if(doom!=null||imageOptimizer!=null||picker!=null||calculator!=null||palettes!=null)return null;
         return pressPane!=null?"Копировать расчёт":qr!=null?"Копировать QR":checklist!=null?"Копировать список":"Копировать текст";
     }
     void PopulateMenu(ModernSheetMenu popup,string page)
@@ -775,6 +785,7 @@ public class Sheet : Form
                 popup.Row("Чек-лист",delegate {popup.Run(delegate {manager.NewChecklist(data);});},"list",true,false);
                 popup.Row("Калькулятор",delegate {popup.Run(delegate {manager.NewCalculator(data);});},"calc",true,false);
                 popup.Row("Picker",delegate {popup.Run(delegate {manager.NewPicker(data);});},"picker",true,false);
+                popup.Row("Палитры",delegate {popup.Run(delegate {manager.NewPalettes(data);});},"palettes",true,false);
                 popup.Row("DOOM",delegate {popup.Run(delegate {manager.NewDoom(data);});},"game",true,false);
                 return;
             case "closed":
@@ -788,6 +799,7 @@ public class Sheet : Form
                     string caption=String.IsNullOrWhiteSpace(d.Text)?"Пустой листок":d.Text.Replace("\r"," ").Replace("\n"," ");
                     if(d.IsCalculator)caption="Калькулятор: "+(String.IsNullOrWhiteSpace(d.Text)?"новый":d.Text);
                     if(d.IsPicker)caption="Picker: "+PickerPane.HexCode(Color.FromArgb(d.PickedColor));
+                    if(d.IsPalettes)caption="Палитры: "+(d.PaletteMode==1?PaletteEngine.Harmonies[PaletteEngine.Wrap(d.PaletteHarmony,PaletteEngine.Harmonies.Length)]:PaletteEngine.Presets[PaletteEngine.Wrap(d.PalettePreset,PaletteEngine.Presets.Length)].Name);
                     if(d.IsDoom)caption="DOOM — запуск игры";
                     if(d.IsPress)caption="Калькулятор полиграфиста";
                     if(d.IsImageOptimizer)caption="Оптимизатор изображений";
@@ -2759,6 +2771,7 @@ static class Program
     static int SelfTest()
     {
         if(!ShporaDesign.SelfTest()) return 21;
+        if(!PaletteEngine.SelfTest()||!PalettePane.VerifyLayout()) return 24;
         if (PickerPane.HexCode(Color.FromArgb(26, 43, 252)) != "#1A2BFC") return 8;
         if (PickerPane.HistoryRows(20, 200, 25) != 3 || PickerPane.HistoryRows(4, 200, 25) != 1 || PickerPane.HistoryRows(0, 100, 25) != 0) return 10;
         if (ExpressionCalculator.Evaluate("2+3*4") != 14m ||
@@ -2800,6 +2813,7 @@ static class Program
         source.Add(new SheetData { IsImageOptimizer=true, ImageMode=2, ImageFormat=3,ImageQuality=74,ImageMaxSide=1800,ImageStrip=true, ImageCompression=26, ImageSameFolder=false, ImageOverwrite=true, ImageDestination=@"fixtures\images" });
         if (!PressPane.SelfTest()) return 20;
         source.Add(new SheetData { IsPress = true, PressValues = "320|450|90|50|5|2,5" });
+        source.Add(new SheetData { IsPalettes=true, PaletteMode=1, PalettePreset=4, PaletteHarmony=2, PaletteBase=unchecked((int)0xFF123456) });
         if (!DoomBundle.VerifyResources()) return 13;
         if (!DoomPane.VerifyLayout()) return 14;
         if (!DoomPane.BuildArguments(@"fixtures\my game.wad").StartsWith("-iwad \"")) return 12;
@@ -2810,7 +2824,7 @@ static class Program
             SheetStorage.Write(stream, source);
             stream.Position = 0;
             List<SheetData> result = (List<SheetData>)serializer.Deserialize(stream);
-            return result.Count == 9 && result[8].IsPress && result[8].PressValues == source[8].PressValues && result[7].IsImageOptimizer && result[7].ImageMode==2 && result[7].ImageFormat==3 && result[7].ImageQuality==74 && result[7].ImageMaxSide==1800 && result[7].ImageStrip && result[7].ImageCompression==26 && !result[7].ImageSameFolder && result[7].ImageOverwrite && result[7].ImageDestination==@"fixtures\images" && result[6].IsQr && result[6].QrText=="https://example.invalid/" && result[6].QrRound && result[6].QrTransparent && result[6].QrPixels==2400 && result[6].QrInk==Color.DarkGreen.ToArgb() && result[6].QrVCard && result[6].QrLogoPercent==19 && result[6].QrWideMargin && result[6].QrDotMode==1 && result[6].QrContactData.First=="Тест" && result[6].QrContactData.Phone=="000" && result[4].IsChecklist && result[4].ChecklistTitle=="Заказы" &&
+            return result.Count == 10 && !result[0].IsPalettes && result[9].IsPalettes && result[9].PaletteMode==1 && result[9].PalettePreset==4 && result[9].PaletteHarmony==2 && result[9].PaletteBase==source[9].PaletteBase && result[8].IsPress && result[8].PressValues == source[8].PressValues && result[7].IsImageOptimizer && result[7].ImageMode==2 && result[7].ImageFormat==3 && result[7].ImageQuality==74 && result[7].ImageMaxSide==1800 && result[7].ImageStrip && result[7].ImageCompression==26 && !result[7].ImageSameFolder && result[7].ImageOverwrite && result[7].ImageDestination==@"fixtures\images" && result[6].IsQr && result[6].QrText=="https://example.invalid/" && result[6].QrRound && result[6].QrTransparent && result[6].QrPixels==2400 && result[6].QrInk==Color.DarkGreen.ToArgb() && result[6].QrVCard && result[6].QrLogoPercent==19 && result[6].QrWideMargin && result[6].QrDotMode==1 && result[6].QrContactData.First=="Тест" && result[6].QrContactData.Phone=="000" && result[4].IsChecklist && result[4].ChecklistTitle=="Заказы" &&
                 result[4].ChecklistTasks.Count==2 && result[4].ChecklistTasks[0].Text=="Печать" && !result[4].ChecklistTasks[0].Done &&
                 result[4].ChecklistTasks[1].Text=="Макет" && result[4].ChecklistTasks[1].Done &&
                 result[5].IsChecklist && result[5].ChecklistTitle=="Дом" && result[5].ChecklistTasks.Count==1 &&

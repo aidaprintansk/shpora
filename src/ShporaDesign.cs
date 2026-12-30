@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -28,7 +28,7 @@ internal static class ShporaDesign
         new ToolStyle("list", "Чек-лист", "active", "#F1E0B9", "#58431B", "M4 6l2 2 3-4 M12 6h8 M4 12l2 2 3-4 M12 12h8 M4 18l2 2 3-4 M12 18h8"),
         new ToolStyle("image", "Оптимизатор изображений", "active", "#E5DFF3", "#453464", "M3.5 4.5H20.5V19.5H3.5Z M6 16l4-4 3 3 2-2 3 3 M8 8h.1"),
         new ToolStyle("game", "Игровой листок", "active", "#30343B", "#F4E9D7", "M7 6.5H17C19 6.5 20 8 20.5 10L22 15.5C22.5 18.5 20 20.5 17.5 18L15 15.5H9L6.5 18C4 20.5 1.5 18.5 2 15.5L3.5 10C4 8 5 6.5 7 6.5Z M6 11.5h5 M8.5 9v5 M16 11h.1 M19 13h.1"),
-        new ToolStyle("palettes", "Палитры", "planned", "#EDD6D9", "#6B3442", "M12 3.5A8.5 8.5 0 1 0 12 20.5H13.8A1.8 1.8 0 0 0 15.6 18.7C15.6 17.7 14.7 17.2 14.7 16.3C14.7 14.7 17 14.7 18 14.7C21 14.7 21 11.4 19.8 8.8A8.5 8.5 0 0 0 12 3.5Z M7 11h.15 M9.5 7.5h.15 M14 7h.15 M17 10h.15"),
+        new ToolStyle("palettes", "Палитры", "active", "#EDD6D9", "#6B3442", "M12 3.5A8.5 8.5 0 1 0 12 20.5H13.8A1.8 1.8 0 0 0 15.6 18.7C15.6 17.7 14.7 17.2 14.7 16.3C14.7 14.7 17 14.7 18 14.7C21 14.7 21 11.4 19.8 8.8A8.5 8.5 0 0 0 12 3.5Z M7 11h.15 M9.5 7.5h.15 M14 7h.15 M17 10h.15"),
         new ToolStyle("imposition", "Раскладка", "planned", "#DDE3C7", "#3E4F28", "M3.5 4.5H20.5V19.5H3.5Z M12 4.5v15 M3.5 12h17"),
         new ToolStyle("run", "Тираж", "planned", "#F4DCCA", "#703B29", "M4 4.5H20V14H4Z M4 17.5H20 M4 21H20"),
         new ToolStyle("paper-weight", "Вес бумаги", "planned", "#D4E5E7", "#254F56", "M9.5 9V6a2.5 2.5 0 0 1 5 0v3 M7.5 9H16.5L21 20H3Z"),
@@ -219,3 +219,4 @@ internal static class ShporaDesign
         return true;
     }
 }
+

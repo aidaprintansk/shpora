@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -79,6 +79,7 @@ internal static class ShporaLog
         if(d.IsQr)return "qr";
         if(d.IsChecklist)return "checklist";
         if(d.IsDoom)return "doom";
+        if(d.IsPalettes)return "palettes";
         if(d.IsPicker)return "picker";
         return d.IsCalculator ? "calculator" : "note";
     }
@@ -175,8 +176,8 @@ internal static class UiRegression
     }
     static void CheckToolDefaults(SheetManager manager,SheetData parent,string screenshots)
     {
-        string[] ids={"calc","picker","qr","list","image","game"};
-        Action<SheetData>[] create={manager.NewCalculator,manager.NewPicker,manager.NewQr,manager.NewChecklist,manager.NewImageOptimizer,manager.NewDoom};
+        string[] ids={"calc","picker","qr","list","image","game","palettes"};
+        Action<SheetData>[] create={manager.NewCalculator,manager.NewPicker,manager.NewQr,manager.NewChecklist,manager.NewImageOptimizer,manager.NewDoom,manager.NewPalettes};
         for(int i=0;i<ids.Length;i++)
         {
             int count=manager.Data.Count;
@@ -190,13 +191,15 @@ internal static class UiRegression
                 throw new IOException("Tool palette: "+ids[i]);
             sheet.Refresh();
             CaptureForm(sheet,Path.Combine(screenshots,"12-tool-"+ids[i]+".png"));
+            if(ids[i]=="palettes")foreach(Control c in sheet.Controls)if(c is PalettePane){var p=(PalettePane)c;p.SetMode(1);p.SetBase(Color.FromArgb(82,121,154));p.ChangePage(2);sheet.Refresh();CaptureForm(sheet,Path.Combine(screenshots,"12-tool-palettes-generator.png"));}
             sheet.ShowMenuPage("main");
             ModernSheetMenu menu=sheet.CurrentMenu;
             if(menu==null||menu.ActionIcon("Добавить листок")!="add"||
                menu.ActionIcon("Свернуть все листки")!="minimize"||menu.ActionIcon("Закрыть листок")!="close")
                 throw new IOException("Menu action icons: "+ids[i]);
             if((ids[i]=="calc"&&menu.ContainsAction("Копировать результат"))||
-               (ids[i]=="picker"&&menu.ContainsAction("Копировать HEX")))
+               (ids[i]=="picker"&&menu.ContainsAction("Копировать HEX"))||
+               (ids[i]=="palettes"&&(menu.ContainsAction("Копировать палитру")||menu.ContainsAction("Копировать текст"))))
                 throw new IOException("Duplicate copy action: "+ids[i]);
             if(ids[i]=="qr"&&menu.ActionIcon("Копировать QR")!="copy")
                 throw new IOException("QR copy action missing");
@@ -420,3 +423,4 @@ internal static class UiRegression
         return failed;
     }
 }
+

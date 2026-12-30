@@ -2,7 +2,7 @@ name: Build and release Shpora
 
 on:
   push:
-    branches: [main, ui/modern-menu-1.6.2, ui/update-dialog-1.6.5, ui/minimal-navigation-1.6.6, ui/design-system-20261230]
+    branches: [main, ui/modern-menu-1.6.2, ui/update-dialog-1.6.5, ui/minimal-navigation-1.6.6, ui/design-system-20261230, tools/palettes-20261231]
   workflow_dispatch:
 
 permissions:
@@ -48,7 +48,7 @@ jobs:
           path: build/menu-previews/*.png
           if-no-files-found: error
       - name: Design system previews
-        if: github.ref == 'refs/heads/ui/design-system-20261230'
+        if: github.ref == 'refs/heads/ui/design-system-20261230' || github.ref == 'refs/heads/tools/palettes-20261231'
         uses: actions/upload-artifact@v4
         with:
           name: shpora-design-previews
