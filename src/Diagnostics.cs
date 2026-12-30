@@ -135,7 +135,7 @@ internal static class UiRegression
             if(b!=null&&b.Glyph==NavigationGlyph.Close)close=b;
         }
         if(dialog.FormBorderStyle!=FormBorderStyle.None||dialog.Region==null||close==null||close.Left<dialog.ClientSize.Width/2||
-            close.FlatAppearance.BorderSize!=0||!close.TabStop)
+            close.FlatAppearance.BorderSize!=0||!close.TabStop||dialog.CancelButton!=close)
             throw new IOException("Dialog navigation geometry");
         bool captured=false;
         dialog.Shown+=delegate{dialog.BeginInvoke((MethodInvoker)delegate{
@@ -190,6 +190,20 @@ internal static class UiRegression
                 throw new IOException("Tool palette: "+ids[i]);
             sheet.Refresh();
             CaptureForm(sheet,Path.Combine(screenshots,"12-tool-"+ids[i]+".png"));
+            sheet.ShowMenuPage("main");
+            ModernSheetMenu menu=sheet.CurrentMenu;
+            if(menu==null||menu.ActionIcon("Добавить листок")!="add"||
+               menu.ActionIcon("Свернуть все листки")!="minimize"||menu.ActionIcon("Закрыть листок")!="close")
+                throw new IOException("Menu action icons: "+ids[i]);
+            if((ids[i]=="calc"&&menu.ContainsAction("Копировать результат"))||
+               (ids[i]=="picker"&&menu.ContainsAction("Копировать HEX")))
+                throw new IOException("Duplicate copy action: "+ids[i]);
+            if(ids[i]=="qr"&&menu.ActionIcon("Копировать QR")!="copy")
+                throw new IOException("QR copy action missing");
+            if(ids[i]=="list"&&menu.ActionIcon("Копировать список")!="copy")
+                throw new IOException("Checklist copy action missing");
+            menu.Capture(Path.Combine(screenshots,"13-menu-"+ids[i]+".png"));
+            menu.Dismiss();
             sheet.Close();
             data.Paper=Color.FromArgb(240,230,224).ToArgb();
             data.Ink=Color.FromArgb(47,51,59).ToArgb();
@@ -200,6 +214,7 @@ internal static class UiRegression
         }
         if(!manager.Save())throw new IOException("Tool test profile save");
         ShporaLog.Write("ui-test.tool.palette.pass");
+        ShporaLog.Write("ui-test.action.audit.pass");
     }
     internal static int Run()
     {
@@ -285,6 +300,10 @@ internal static class UiRegression
                     CaptureForm(note,Path.Combine(screenshots,"08-navigation-note.png"));
                     using(QrContactDialog contact=new QrContactDialog(new QrContact{First="Тест"},note.BackColor,note.MenuInk,note.Font))
                         CheckDialogChrome(contact,note,Path.Combine(screenshots,"09-navigation-contact.png"));
+                    using(FontChoiceDialog fontDialog=new FontChoiceDialog(note.Font,note.BackColor,note.MenuInk))
+                        CheckDialogChrome(fontDialog,note,Path.Combine(screenshots,"14-font-family.png"));
+                    using(Form license=ShporaTextDialog.Create("Лицензии","Тестовый текст",note.BackColor,note.MenuInk))
+                        CheckDialogChrome(license,note,Path.Combine(screenshots,"15-license.png"));
                     using(Form sizeDialog=new Form{Text="Максимальная сторона",ClientSize=new Size(310,112),BackColor=dark.BackColor,ForeColor=dark.MenuInk})
                     {
                         Label content=new Label{Text="0 — исходный размер (в пикселях)",Bounds=new Rectangle(12,9,286,25)};
@@ -374,7 +393,7 @@ internal static class UiRegression
            !log.Contains("update.manual.check.failed") || !log.Contains("ui-test.update.startup.pass") || !log.Contains("ui-test.update.manual.pass") ||
            !log.Contains("save.ok") || log.Contains("sheet.open kind=press") ||
            !log.Contains("ui-test.idle ticks=22 press.visible=False") || !log.Contains("ui-test.press.suppressed") ||
-           !log.Contains("ui-test.end code=0") || !log.Contains("ui-test.menu.pass") || !log.Contains("ui-test.navigation.pass") || !log.Contains("ui-test.default.palette.pass") || !log.Contains("ui-test.tool.palette.pass")) failed=4;
+           !log.Contains("ui-test.end code=0") || !log.Contains("ui-test.menu.pass") || !log.Contains("ui-test.navigation.pass") || !log.Contains("ui-test.default.palette.pass") || !log.Contains("ui-test.tool.palette.pass") || !log.Contains("ui-test.action.audit.pass")) failed=4;
         if(log.Contains("test note")) failed=5;
         if(failed==0)
         {

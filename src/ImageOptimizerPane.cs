@@ -303,28 +303,21 @@ static class ImageUi
     public static void DrawText(Graphics g,string text,Font font,Rectangle r,Color color,TextFormatFlags flags)
     {TextRenderer.DrawText(g,text,font,r,color,flags|TextFormatFlags.NoPadding);}
 }
-sealed class ImageOption : Button
+sealed class ImageOption : PickerRoundButton
 {
-    public bool Selected;
-    public ImageOption(){SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);Cursor=Cursors.Hand;FlatStyle=FlatStyle.Flat;UseVisualStyleBackColor=false;}
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        Graphics g=e.Graphics;g.Clear(BackColor);if(Width<4||Height<4)return;g.SmoothingMode=SmoothingMode.AntiAlias;
-        Color ink=Enabled?ForeColor:ImageUi.Mix(BackColor,ForeColor,.35);
-        using(GraphicsPath p=PickerRoundButton.Shape(new Rectangle(1,1,Width-3,Height-3),7))
-        using(Brush b=new SolidBrush(Selected?ImageUi.Mix(BackColor,ForeColor,.19):BackColor))
-        using(Pen pen=new Pen(ink,1.3f)){g.FillPath(b,p);g.DrawPath(pen,p);}
-        ImageUi.DrawText(g,Text,Font,ClientRectangle,ink,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine);
-        if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,new Rectangle(4,4,Width-8,Height-8));
-    }
+    public ImageOption():base(true){}
 }
 sealed class ImageTick : CheckBox
 {
+    bool hovered;
+    protected override void OnMouseEnter(EventArgs e){hovered=true;base.OnMouseEnter(e);Invalidate();}
+    protected override void OnMouseLeave(EventArgs e){hovered=false;base.OnMouseLeave(e);Invalidate();}
     public ImageTick(){SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);Cursor=Cursors.Hand;AutoSize=false;}
     protected override void OnPaint(PaintEventArgs e)
     {
         Graphics g=e.Graphics;g.Clear(BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;
-        Color ink=ImageUi.Mix(BackColor,ForeColor,Enabled?.75:.35);
+        if(Enabled&&hovered&&Width>3&&Height>3)using(GraphicsPath path=PickerRoundButton.Shape(new Rectangle(1,1,Width-2,Height-2),6))using(Brush b=new SolidBrush(ModernSheetMenu.Blend(BackColor,ForeColor,9)))g.FillPath(b,path);
+        Color ink=Enabled?ForeColor:ImageUi.Mix(BackColor,ForeColor,.35);
         int d=Math.Max(12,Math.Min(24,Height-2));
         ShporaDesign.Draw(g,Checked?"checked":"unchecked",ShporaDesign.Centered(new RectangleF(0,0,d+4,Height),d),ink);
         ImageUi.DrawText(g,Text,Font,new Rectangle(d+10,0,Math.Max(1,Width-d-10),Height),Enabled?ForeColor:ink,TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis);
@@ -365,7 +358,7 @@ sealed class ImageFileCard : Control
     public List<string> Rows=new List<string>();
     public List<string> Stats=new List<string>(), Details=new List<string>();
     public event Action AddRequested, ClearRequested, RemoveRequested, SelectionChanged;
-    int offset, selected=-1; public bool Busy;
+    int offset, selected=-1, hover=-1; public bool Busy;
     public int SelectedIndex{get{return selected;}set{selected=Rows.Count==0?-1:Math.Max(0,Math.Min(Rows.Count-1,value));if(selected>=0){if(selected<offset)offset=selected;else if(selected>=offset+VisibleRows)offset=selected-VisibleRows+1;}Invalidate();if(SelectionChanged!=null)SelectionChanged();}}
     public ImageFileCard(){SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw|ControlStyles.Selectable,true);TabStop=true;AccessibleName="Загрузка и список изображений";}
     int HeaderClearWidth{get{return Math.Min(Math.Max(60,TextRenderer.MeasureText("Очистить",Font).Width+12),Math.Max(60,Width/2));}}
@@ -377,14 +370,36 @@ sealed class ImageFileCard : Control
     int VisibleRows{get{return Math.Max(1,(Height-35)/Row);}}
     public void SetRows(List<string> rows,List<string> stats){Rows=rows;Stats=stats;Details=new List<string>(rows);offset=0;SelectedIndex=rows.Count==0?-1:0;Invalidate();}
     public void SetStat(int i,string value,string detail){if(i<0||i>=Stats.Count)return;Stats[i]=value;Details[i]=detail;Invalidate();}
+    int HeaderActionAt(Point p)
+    {
+        if(Busy||!ClientRectangle.Contains(p))return -1;
+        if(Rows.Count==0)return 1;
+        if(p.Y>=30)return -1;
+        if(p.X>=HeaderClearX)return 2;
+        if(p.X>=HeaderAddX)return 1;
+        return p.X>=HeaderRemoveX&&selected>=0?0:-1;
+    }
+    public string ActionHint(Point p)
+    {
+        int action=HeaderActionAt(p);
+        return action==0?"Убрать из списка (исходный файл сохраняется)":action==1?"Добавить изображения":action==2?"Очистить список (исходные файлы сохраняются)":null;
+    }
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);int next=HeaderActionAt(e.Location);
+        Cursor=next>=0?Cursors.Hand:Cursors.Default;
+        if(next!=hover){hover=next;Invalidate();}
+    }
+    protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hover=-1;Invalidate();}
     public int RowAt(Point p){if(p.Y<30||p.X>Width-14)return -1;int i=offset+(p.Y-30)/Row;return i>=0&&i<Rows.Count?i:-1;}
     public void RemoveRow(int i){if(i<0||i>=Rows.Count)return;Rows.RemoveAt(i);Stats.RemoveAt(i);Details.RemoveAt(i);offset=Math.Max(0,Math.Min(offset,Math.Max(0,Rows.Count-VisibleRows)));SelectedIndex=Rows.Count==0?-1:Math.Min(i,Rows.Count-1);Invalidate();Update();}
     protected override void OnMouseWheel(MouseEventArgs e){base.OnMouseWheel(e);offset=Math.Max(0,Math.Min(Math.Max(0,Rows.Count-VisibleRows),offset-Math.Sign(e.Delta)*3));Invalidate();}
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);if(Busy||e.Button!=MouseButtons.Left)return;Focus();
-        if(Rows.Count==0){if(AddRequested!=null)AddRequested();return;}
-        if(e.Y<30){if(e.X>=HeaderClearX){if(ClearRequested!=null)ClearRequested();}else if(e.X>=HeaderAddX){if(AddRequested!=null)AddRequested();}else if(e.X>=HeaderRemoveX){if(selected>=0&&RemoveRequested!=null)RemoveRequested();}return;}
+        int action=HeaderActionAt(e.Location);
+        if(action>=0){if(action==0&&RemoveRequested!=null)RemoveRequested();else if(action==1&&AddRequested!=null)AddRequested();else if(action==2&&ClearRequested!=null)ClearRequested();return;}
+        if(Rows.Count==0||e.Y<30)return;
         if(e.X>Width-14&&Rows.Count>VisibleRows){offset=Math.Max(0,Math.Min(Rows.Count-VisibleRows,(e.Y-32)*(Rows.Count-VisibleRows)/Math.Max(1,Height-36)));Invalidate();return;}
         int i=offset+(e.Y-30)/Row;if(i>=0&&i<Rows.Count)SelectedIndex=i;
     }
@@ -396,11 +411,16 @@ sealed class ImageFileCard : Control
         Color surface=ImageUi.Mix(BackColor,ForeColor,.16);
         using(GraphicsPath p=PickerRoundButton.Shape(new Rectangle(1,1,Width-2,Height-2),12))using(Brush b=new SolidBrush(surface))g.FillPath(b,p);
         if(Rows.Count==0){
-            int d=Math.Max(28,Math.Min(70,Height-55)),x=Width/2,y=Math.Max(d/2+6,(Height-25)/2);float r=d/2f;
-            using(Pen pen=new Pen(ForeColor,2)){pen.StartCap=pen.EndCap=LineCap.Round;g.DrawEllipse(pen,x-r,y-r,d,d);g.DrawLine(pen,x,y-r*.60f,x,y+r*.49f);g.DrawLines(pen,new PointF[]{new PointF(x-r*.43f,y+r*.04f),new PointF(x,y+r*.49f),new PointF(x+r*.43f,y+r*.04f)});g.DrawLine(pen,x-r*.58f,y+r*.50f,x+r*.58f,y+r*.50f);}
+            int d=Math.Max(28,Math.Min(70,Height-55)),x=Width/2,y=Math.Max(d/2+6,(Height-25)/2);
+            ShporaDesign.Draw(g,"add",new RectangleF(x-d/2f,y-d/2f,d,d),Busy?ImageUi.Mix(surface,ForeColor,.35):ForeColor);
             ImageUi.DrawText(g,"Перетащите изображения\nили нажмите для загрузки",Font,new Rectangle(8,y+d/2+3,Width-16,Math.Max(Font.Height*2+2,Height-y-d/2-7)),ForeColor,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.WordBreak);return;
         }
         ImageUi.DrawText(g,"Файлов: "+Rows.Count,Font,new Rectangle(11,2,Math.Max(1,HeaderRemoveX-15),26),ForeColor,TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis);
+        if(!Busy&&hover>=0)
+        {
+            Rectangle bounds=hover==0?new Rectangle(HeaderRemoveX,1,HeaderActionWidth,28):hover==1?new Rectangle(HeaderAddX,1,HeaderActionWidth,28):new Rectangle(HeaderClearX,1,Math.Max(1,HeaderClearWidth-5),28);
+            using(GraphicsPath p=PickerRoundButton.Shape(bounds,7))using(Brush b=new SolidBrush(ImageUi.Mix(surface,ForeColor,.12)))g.FillPath(b,p);
+        }
         var addBox=new RectangleF(HeaderAddX,0,HeaderActionWidth,30);
         var removeBox=new RectangleF(HeaderRemoveX,0,HeaderActionWidth,30);
         float glyphSize=24*ShporaDesign.Dpi(g);
@@ -479,7 +499,8 @@ public sealed class ImageOptimizerPane : Panel
     readonly ImageFileCard card=new ImageFileCard();
     readonly ImageCompressionSlider compression=new ImageCompressionSlider();
     readonly ImageOption[] formats=new ImageOption[5];
-    readonly ImageOption start=new ImageOption(), browse=new ImageOption();
+    readonly ImageOption start=new ImageOption();
+    readonly PickerRoundButton browse=new PickerRoundButton(false){GlyphId="folder",AccessibleName="Выбрать папку"};
     readonly ImageTick strip=new ImageTick(), same=new ImageTick(), overwrite=new ImageTick();
     readonly Label title=new Label(), status=new Label();
     readonly Panel pathFrame=new Panel();
@@ -498,7 +519,7 @@ public sealed class ImageOptimizerPane : Panel
         data=sheet;this.save=save;
         SetStyle(ControlStyles.ResizeRedraw|ControlStyles.OptimizedDoubleBuffer|ControlStyles.AllPaintingInWmPaint,true);
         title.TextAlign=ContentAlignment.MiddleLeft;status.TextAlign=ContentAlignment.MiddleCenter;status.AutoEllipsis=true;
-        start.Text="Сжать и сохранить";browse.Text="…";strip.Text="Удалить метаданные";same.Text="Сохранить в ту же директорию";overwrite.Text="С перезаписью исходника";
+        start.Text="Сжать и сохранить";strip.Text="Удалить метаданные";same.Text="Сохранить в ту же директорию";overwrite.Text="С перезаписью исходника";
         foreach(Control c in new Control[]{card,title,compression,strip,same,overwrite,start,status,pathFrame,browse})Controls.Add(c);
         path.BorderStyle=BorderStyle.None;path.AccessibleName="Путь к папке сохранения";pathFrame.Controls.Add(path);
         pathFrame.Paint+=delegate(object sender,PaintEventArgs e){if(pathFrame.Width<4||pathFrame.Height<4)return;e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;using(GraphicsPath p=PickerRoundButton.Shape(new Rectangle(1,1,pathFrame.Width-3,pathFrame.Height-3),6))using(Pen pen=new Pen(ForeColor,1))e.Graphics.DrawPath(pen,p);};
@@ -515,9 +536,9 @@ public sealed class ImageOptimizerPane : Panel
         browse.Click+=delegate{ChooseDirectory();};start.Click+=delegate{ProcessFiles();};
         card.AddRequested+=Choose;card.ClearRequested+=delegate{files.Clear();results.Clear();RefreshFiles();};card.RemoveRequested+=RemoveSelected;
         card.SelectionChanged+=delegate{hint.Hide(card);};
-        int hoverRow=-2;
-        card.MouseMove+=delegate(object sender,MouseEventArgs e){int i=card.RowAt(e.Location);if(i==hoverRow)return;hoverRow=i;hint.Hide(card);hint.SetToolTip(card,i>=0&&i<card.Rows.Count?card.Rows[i]+"\n"+card.Stats[i]+"\n"+card.Details[i]:"");};
-        card.MouseLeave+=delegate{hoverRow=-2;hint.Hide(card);hint.SetToolTip(card,"");};
+        string hoverHint=null;
+        card.MouseMove+=delegate(object sender,MouseEventArgs e){int i=card.RowAt(e.Location);string next=card.ActionHint(e.Location)??(i>=0&&i<card.Rows.Count?card.Rows[i]+"\n"+card.Stats[i]+"\n"+card.Details[i]:"");if(next==hoverHint)return;hoverHint=next;hint.Hide(card);hint.SetToolTip(card,next);};
+        card.MouseLeave+=delegate{hoverHint=null;hint.Hide(card);hint.SetToolTip(card,"");};
         card.MouseDown+=delegate{hint.Hide(card);};
         foreach(Control c in new Control[]{this,card}){c.AllowDrop=true;c.DragEnter+=delegate(object sender,DragEventArgs e){e.Effect=!busy&&e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;};c.DragDrop+=delegate(object sender,DragEventArgs e){if(!busy&&e.Data.GetDataPresent(DataFormats.FileDrop))AddFiles((string[])e.Data.GetData(DataFormats.FileDrop));};}
         hint.SetToolTip(overwrite,"Только в папке исходника. При смене формата сохраняется файл с новым расширением без суффикса, затем удаляется старый. Совпадающий файл не заменяется. Требуется подтверждение.");hint.SetToolTip(compression,"0 — без потерь; 10 — минимальное; 40 — среднее; 65 — сильное; 85 — экстремальное. PNG остаётся без потерь.");
@@ -745,18 +766,15 @@ public sealed class ImageOptimizerPane : Panel
     }
     public void ShowLicenses()
     {
-        using(Form dialog=new Form{Text="Лицензии оптимизатора",StartPosition=FormStartPosition.CenterParent,Size=new Size(650,500)})
-        using(TextBox box=new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,Font=new Font("Consolas",10)})
-        {
-            using(Stream input=typeof(ImageOptimizerEngine).Assembly.GetManifestResourceStream("Shpora.Images.zip"))
-            using(ZipArchive zip=new ZipArchive(input,ZipArchiveMode.Read))
+        var text=new System.Text.StringBuilder();
+        using(Stream input=typeof(ImageOptimizerEngine).Assembly.GetManifestResourceStream("Shpora.Images.zip"))
+        using(ZipArchive zip=new ZipArchive(input,ZipArchiveMode.Read))
             foreach(ZipArchiveEntry entry in zip.Entries)
             {
                 string name=entry.Name.ToLowerInvariant();
                 if(entry.Length>0&&entry.Length<500000&&(name.StartsWith("license")||name.StartsWith("copying")||name.StartsWith("third-party")||name.StartsWith("readme")||name.StartsWith("notice")))
-                    using(StreamReader reader=new StreamReader(entry.Open()))box.AppendText(entry.FullName+"\r\n"+reader.ReadToEnd()+"\r\n\r\n");
+                    using(StreamReader reader=new StreamReader(entry.Open()))text.Append(entry.FullName+"\r\n"+reader.ReadToEnd()+"\r\n\r\n");
             }
-            dialog.Controls.Add(box);box.SelectionStart=0;dialog.ShowDialog(FindForm());
-        }
+        using(Form dialog=ShporaTextDialog.Create("Лицензии оптимизатора",text.ToString(),BackColor,ForeColor))dialog.ShowDialog(FindForm());
     }
 }

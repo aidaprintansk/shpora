@@ -160,7 +160,9 @@ internal sealed class ModernSheetMenu : Form
     internal void Row(string title,Action action,string icon=null,bool left=false,bool border=true,bool enabled=true,Color swatch=default(Color))
     {
         var b=Button(title,null,icon,swatch,border,left,action);b.Enabled=enabled;
-        Add(b,pad,y,available,Px(icon==null?38:43));y+=Px(icon==null?38:43)+gap;
+        b.ReserveIconSpace=PageName=="main"&&left;
+        int height=ShporaDesign.Palette(icon)!=null||!swatch.IsEmpty?43:38;
+        Add(b,pad,y,available,Px(height));y+=Px(height)+gap;
     }
     internal void Pair(string a,Action aAction,string b,Action bAction)
     {
@@ -236,6 +238,11 @@ internal sealed class ModernSheetMenu : Form
         foreach(Control c in rows){NavigationButton b=c as NavigationButton;if(b!=null&&b.Glyph==NavigationGlyph.Back)return true;}
         return false;
     }
+    internal string ActionIcon(string caption)
+    {
+        foreach(Control c in rows){MenuTile tile=c as MenuTile;if(tile!=null&&tile.Text==caption)return tile.IconId;}
+        return null;
+    }
     internal bool ContainsAction(string caption)
     {
         foreach(Control c in rows)if(c is Button&&c.Text==caption)return true;
@@ -246,7 +253,7 @@ internal sealed class ModernSheetMenu : Form
         foreach(Control c in rows)if(c is Button&&c.Text==caption&&c.Enabled){((Button)c).PerformClick();return true;}
         return false;
     }
-    internal void Capture(string path)
+    internal new void Capture(string path)
     {
         using(Bitmap b=new Bitmap(Width,Height))
         {DrawToBitmap(b,new Rectangle(0,0,Width,Height));b.Save(path,System.Drawing.Imaging.ImageFormat.Png);}
@@ -256,6 +263,8 @@ internal sealed class ModernSheetMenu : Form
 internal sealed class MenuTile : Button
 {
     readonly string icon;
+    internal string IconId {get{return icon;}}
+    internal bool ReserveIconSpace;
     readonly Color swatch,surface,ink,outline,hover;
     readonly bool border,left;
     readonly float scale;
@@ -314,6 +323,7 @@ internal sealed class MenuTile : Button
             }
             start+=side+Px(10);
         }
+        if(icon==null&&ReserveIconSpace)start+=Px(31)+Px(10);
         var flags=TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding;
         flags|=left||icon!=null?TextFormatFlags.Left:TextFormatFlags.HorizontalCenter;
         TextRenderer.DrawText(g,Text,Font,new Rectangle(start,0,Math.Max(1,Width-start-Px(10)),Height),fg,flags);
@@ -340,7 +350,7 @@ internal sealed class NavigationButton : Button
         switch(glyph)
         {
             case NavigationGlyph.Minimize:Text="−";AccessibleName="Свернуть листок";break;
-            case NavigationGlyph.Settings:Text="○";AccessibleName="Параметры";break;
+            case NavigationGlyph.Settings:Text="○";AccessibleName="Меню";break;
             case NavigationGlyph.Back:Text="‹";AccessibleName="Назад";break;
             default:Text="×";AccessibleName="Закрыть";break;
         }
@@ -419,5 +429,79 @@ internal static class MinimalDialogChrome
             form.Location=new Point(Math.Max(work.Left,Math.Min(form.Left,work.Right-form.Width)),Math.Max(work.Top,Math.Min(form.Top,work.Bottom-form.Height)));
         };
         return close;
+    }
+}
+
+/* Font family/style and point size are independent settings. Neither dialog
+   silently adjusts the other property. The OS file/colour dialogs stay native. */
+internal sealed class FontChoiceDialog : Form
+{
+    readonly ComboBox families=new ComboBox(),styles=new ComboBox();
+    readonly FontStyle[] choices={FontStyle.Regular,FontStyle.Bold,FontStyle.Italic,FontStyle.Bold|FontStyle.Italic};
+    readonly string[] labels={"Обычный","Полужирный","Курсив","Полужирный курсив"};
+    readonly List<FontStyle> available=new List<FontStyle>();
+    FontStyle wanted;
+    internal string FamilyName {get{return families.SelectedItem as string;}}
+    internal FontStyle ChosenStyle {get{return styles.SelectedIndex>=0?available[styles.SelectedIndex]:FontStyle.Regular;}}
+    internal FontChoiceDialog(Font current,Color paper,Color ink)
+    {
+        Text="Шрифт";StartPosition=FormStartPosition.CenterParent;ShowInTaskbar=false;
+        BackColor=paper;ForeColor=ink;Font=new Font("Segoe UI",10.5f);ClientSize=new Size(342,148);
+        wanted=current.Style&(FontStyle.Bold|FontStyle.Italic);
+        families.DropDownStyle=ComboBoxStyle.DropDownList;families.Sorted=true;families.Bounds=new Rectangle(16,12,310,30);
+        families.AccessibleName="Гарнитура";families.BackColor=paper;families.ForeColor=ink;
+        foreach(FontFamily family in FontFamily.Families)
+        {try{families.Items.Add(family.Name);}finally{family.Dispose();}}
+        if(!families.Items.Contains(current.Name))families.Items.Add(current.Name);
+        styles.DropDownStyle=ComboBoxStyle.DropDownList;styles.Bounds=new Rectangle(16,54,310,30);
+        styles.AccessibleName="Начертание";styles.BackColor=paper;styles.ForeColor=ink;
+        families.SelectedIndexChanged+=delegate{RefreshStyles();};
+        styles.SelectedIndexChanged+=delegate{if(styles.SelectedIndex>=0)wanted=ChosenStyle;};
+        families.SelectedItem=current.Name;
+        if(families.SelectedIndex<0&&families.Items.Count>0)families.SelectedIndex=0;
+        var ok=new PickerRoundButton(true){Text="Готово",DialogResult=DialogResult.OK,Bounds=new Rectangle(16,104,310,32),BackColor=paper,ForeColor=ink};
+        Controls.AddRange(new Control[]{families,styles,ok});AcceptButton=ok;
+        MinimalDialogChrome.Attach(this);
+    }
+    void RefreshStyles()
+    {
+        FontStyle previous=wanted;styles.Items.Clear();available.Clear();
+        if(FamilyName!=null)using(FontFamily family=new FontFamily(FamilyName))
+            for(int i=0;i<choices.Length;i++)if(family.IsStyleAvailable(choices[i])){available.Add(choices[i]);styles.Items.Add(labels[i]);}
+        if(available.Count>0){int index=available.IndexOf(previous);styles.SelectedIndex=index>=0?index:0;}
+    }
+}
+
+internal sealed class ShporaTrayRenderer : ToolStripProfessionalRenderer
+{
+    readonly Color paper,ink;
+    internal ShporaTrayRenderer(Color paper,Color ink){this.paper=paper;this.ink=ink;RoundedEdges=false;}
+    protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+    {e.Graphics.Clear(paper);}
+    protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+    {using(Pen p=new Pen(ModernSheetMenu.Blend(paper,ink,40)))e.Graphics.DrawRectangle(p,0,0,e.ToolStrip.Width-1,e.ToolStrip.Height-1);}
+    protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+    {
+        if(e.Item.Selected||e.Item.Pressed)
+        using(Brush b=new SolidBrush(ModernSheetMenu.Blend(paper,ink,11)))
+        using(GraphicsPath path=ModernSheetMenu.Round(new Rectangle(1,1,Math.Max(2,e.Item.Width-2),Math.Max(2,e.Item.Height-2)),6))e.Graphics.FillPath(b,path);
+    }
+    protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+    {using(Pen p=new Pen(ModernSheetMenu.Blend(paper,ink,30)))e.Graphics.DrawLine(p,8,e.Item.Height/2,e.Item.Width-8,e.Item.Height/2);}
+    protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+    {e.TextColor=e.Item.Enabled?ink:ModernSheetMenu.Blend(paper,ink,40);base.OnRenderItemText(e);}
+}
+
+internal static class ShporaTextDialog
+{
+    internal static Form Create(string title,string text,Color paper,Color ink)
+    {
+        Rectangle area=Screen.PrimaryScreen.WorkingArea;
+        int w=Math.Min(650,Math.Max(260,area.Width-32)),h=Math.Min(460,Math.Max(160,area.Height-90));
+        Form dialog=new Form{Text=title,StartPosition=FormStartPosition.CenterParent,ShowInTaskbar=false,BackColor=paper,ForeColor=ink,ClientSize=new Size(w,h)};
+        TextBox box=new TextBox{Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,WordWrap=true,BorderStyle=BorderStyle.None,
+            Font=new Font("Segoe UI",10.5f),BackColor=paper,ForeColor=ink,Text=text??"",Bounds=new Rectangle(14,8,w-28,h-20),AccessibleName=title};
+        dialog.Controls.Add(box);box.SelectionStart=0;MinimalDialogChrome.Attach(dialog);
+        return dialog;
     }
 }

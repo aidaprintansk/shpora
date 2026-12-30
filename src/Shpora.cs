@@ -117,7 +117,7 @@ public class SheetManager : ApplicationContext
     UpdateDialog.ReleaseInfo pendingRelease;
     readonly NotifyIcon tray = new NotifyIcon();
     readonly ContextMenuStrip trayMenu = new ContextMenuStrip();
-    readonly ToolStripMenuItem trayToggle = new ToolStripMenuItem("Свернуть все листки в трей");
+    readonly ToolStripMenuItem trayToggle = new ToolStripMenuItem("Свернуть все листки");
     Icon trayIcon;
     DateTime lastTrayClick = DateTime.MinValue;
     public bool IsExiting { get; private set; }
@@ -223,10 +223,14 @@ public class SheetManager : ApplicationContext
         if (trayIcon == null) trayIcon = (Icon)SystemIcons.Application.Clone();
         tray.Icon = trayIcon;
         tray.Text = "Шпора";
+        trayMenu.ShowImageMargin=false;trayMenu.ShowCheckMargin=false;
+        var theme=ShporaDesign.Palette("note");
+        trayMenu.BackColor=theme.Paper;trayMenu.ForeColor=theme.Ink;
+        trayMenu.Renderer=new ShporaTrayRenderer(theme.Paper,theme.Ink);
         trayMenu.Items.Add(trayToggle);
         trayToggle.Click += delegate { ToggleAllSheets(); };
         trayMenu.Items.Add(new ToolStripSeparator());
-        trayMenu.Items.Add("Открыть журнал", null, delegate { ShporaLog.Open(); });
+        trayMenu.Items.Add("Журнал логов", null, delegate { ShporaLog.Open(); });
         trayMenu.Items.Add("Выход", null, delegate
         {
             if (!Save()) return;
@@ -236,7 +240,8 @@ public class SheetManager : ApplicationContext
         });
         trayMenu.Opening += delegate
         {
-            trayToggle.Text = AnySheetVisible() ? "Свернуть все листки в трей" : "Показать все листки";
+            foreach(ToolStripItem item in trayMenu.Items){item.ForeColor=theme.Ink;item.BackColor=theme.Paper;}
+            trayToggle.Text = AnySheetVisible() ? "Свернуть все листки" : "Показать все листки";
         };
         tray.ContextMenuStrip = trayMenu;
         tray.MouseClick += delegate(object sender, MouseEventArgs e)
@@ -278,7 +283,7 @@ public class SheetManager : ApplicationContext
             last = f;
         }
         if (last != null) last.Activate();
-        trayToggle.Text = "Свернуть все листки в трей";
+        trayToggle.Text = "Свернуть все листки";
     }
 
     void ToggleAllSheets()
@@ -531,7 +536,7 @@ public class Sheet : Form
             manager.Save();
             WindowState = FormWindowState.Minimized;
         };
-        hint.SetToolTip(button, "Параметры");
+        hint.SetToolTip(button, "Меню");
         hint.SetToolTip(minimize, "Свернуть листок");
         if (pressPane != null) Controls.Add(pressPane);
         else if (imageOptimizer != null) Controls.Add(imageOptimizer);
@@ -674,14 +679,24 @@ public class Sheet : Form
 
     void PickMenuFont()
     {
-        using(FontDialog f=new FontDialog())
+        using(FontChoiceDialog dialog=new FontChoiceDialog(editor.Font,BackColor,MenuInk))
         {
-            f.Font=editor.Font;f.ShowEffects=false;
-            if(f.ShowDialog(this)==DialogResult.OK)
-            {
-                data.FontName=f.Font.Name;data.FontSize=f.Font.Size;data.FontStyle=(int)f.Font.Style;
-                ApplyStyle();manager.Save();
-            }
+            if(dialog.ShowDialog(this)!=DialogResult.OK)return;
+            data.FontName=dialog.FamilyName;
+            data.FontStyle=(int)dialog.ChosenStyle;
+            ApplyStyle();manager.Save();
+        }
+    }
+    void PickCustomFontSize()
+    {
+        using(Form dialog=new Form{Text="Размер шрифта",StartPosition=FormStartPosition.CenterParent,ShowInTaskbar=false,BackColor=BackColor,ForeColor=MenuInk,Font=new Font("Segoe UI",10.5f),ClientSize=new Size(260,104)})
+        using(NumericUpDown value=new NumericUpDown{Minimum=1,Maximum=512,DecimalPlaces=2,Increment=.5m,Value=Math.Max(1m,Math.Min(512m,(decimal)editor.Font.SizeInPoints)),Bounds=new Rectangle(16,12,174,30),BackColor=BackColor,ForeColor=MenuInk,AccessibleName="Размер шрифта в пунктах"})
+        using(Label unit=new Label{Text="pt",Bounds=new Rectangle(198,12,44,30),TextAlign=ContentAlignment.MiddleLeft})
+        using(PickerRoundButton ok=new PickerRoundButton(true){Text="Готово",Bounds=new Rectangle(16,60,228,32),BackColor=BackColor,ForeColor=MenuInk,DialogResult=DialogResult.OK})
+        {
+            dialog.Controls.AddRange(new Control[]{value,unit,ok});dialog.AcceptButton=ok;
+            MinimalDialogChrome.Attach(dialog);
+            if(dialog.ShowDialog(this)==DialogResult.OK)ChangeFontSize((float)value.Value);
         }
     }
     void ChangeFontSize(float size)
@@ -690,8 +705,9 @@ public class Sheet : Form
     }
     string CopyLabel()
     {
-        if(doom!=null||imageOptimizer!=null)return null;
-        return pressPane!=null?"Копировать расчёт":qr!=null?"Копировать QR":checklist!=null?"Копировать список":picker!=null?"Копировать HEX":calculator==null?"Копировать текст":"Копировать результат";
+        // Value-centric tools expose copying on their actual values, not a second menu command.
+        if(doom!=null||imageOptimizer!=null||picker!=null||calculator!=null)return null;
+        return pressPane!=null?"Копировать расчёт":qr!=null?"Копировать QR":checklist!=null?"Копировать список":"Копировать текст";
     }
     void PopulateMenu(ModernSheetMenu popup,string page)
     {
@@ -717,7 +733,11 @@ public class Sheet : Form
                     if(doom!=null)
                     {
                         if(doom.IsRunning)popup.Row("Завершить игру",delegate {popup.Run(doom.CloseGame);});
-                        else popup.Row("Файлы игры…",delegate {popup.Run(doom.ToggleSettings);});
+                        else
+                        {
+                            popup.Row(doom.SettingsExpanded?"Скрыть файлы игры":"Файлы игры",delegate {popup.Run(doom.ToggleSettings);},doom.SettingsExpanded?"collapse-block":"expand-block",true,false);
+                            popup.Row("Лицензии игры",delegate {popup.Run(doom.ShowLicenses);});
+                        }
                     }
                     if(qr!=null)
                     {
@@ -731,7 +751,7 @@ public class Sheet : Form
                         popup.Row("Лицензии оптимизатора",delegate {popup.Run(imageOptimizer.ShowLicenses);});
                     }
                 }
-                popup.Row("Обновление",delegate {popup.Run(delegate {manager.ShowUpdates(this);});});
+                popup.Row("Обновление",delegate {popup.Run(delegate {manager.ShowUpdates(this);});},"update",true,false);
                 popup.Footer("Версия "+UpdateDialog.CurrentVersion);
                 return;
             case "sizes":
@@ -745,7 +765,7 @@ public class Sheet : Form
                         ChangeFontSize(value);popup.Navigate("settings");
                     },Math.Abs(editor.Font.Size-value)<.05f?"checked":"unchecked",true,false);
                 }
-                popup.Row("Другой размер…",delegate {popup.Run(PickMenuFont,"settings");});
+                popup.Row("Другой размер…",delegate {popup.Run(PickCustomFontSize,"settings");});
                 return;
             case "programs":
                 popup.Header("Программы");
@@ -779,15 +799,15 @@ public class Sheet : Form
                 if(!any)popup.Footer("Закрытых листков нет");
                 return;
             default:
-                popup.Row("Настройки",delegate {popup.Navigate("settings");});
-                popup.Row("Добавить листок",delegate {popup.Run(delegate {manager.NewSheet(data);});});
-                popup.Row("Программы",delegate {popup.Navigate("programs");});
-                popup.Row("Свернуть все листки",delegate {popup.Run(manager.HideAllSheets);});
-                popup.Row("Закрытые листки",delegate {popup.Navigate("closed");});
+                popup.Row("Настройки",delegate {popup.Navigate("settings");},null,true,false);
+                popup.Row("Добавить листок",delegate {popup.Run(delegate {manager.NewSheet(data);});},"add",true,false);
+                popup.Row("Программы",delegate {popup.Navigate("programs");},null,true,false);
+                popup.Row("Свернуть все листки",delegate {popup.Run(manager.HideAllSheets);},"minimize",true,false);
+                popup.Row("Закрытые листки",delegate {popup.Navigate("closed");},null,true,false);
                 string copyLabel=CopyLabel();
                 if(copyLabel!=null)popup.Row(copyLabel,delegate {popup.Run(delegate {CopyText(false);});},"copy",true,false);
-                popup.Row("Журнал логов",delegate {popup.Run(ShporaLog.Open);});
-                popup.Row("Закрыть листок",delegate {popup.Run(Close);});
+                popup.Row("Журнал логов",delegate {popup.Run(ShporaLog.Open);},null,true,false);
+                popup.Row("Закрыть листок",delegate {popup.Run(Close);},"close",true,false);
                 return;
         }
     }
@@ -879,42 +899,67 @@ public class Sheet : Form
 
 
 
-sealed class PickerRoundButton : Button
+// Shared visual primitive for tool actions. Only actual selection tiles keep an idle fill.
+class PickerRoundButton : Button
 {
     readonly bool outline;
+    bool hovered,pressed;
+    internal string GlyphId;
+    internal bool GlyphTrailing,Swatch,Selected;
     public PickerRoundButton(bool outline)
     {
-        this.outline = outline;
-        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
-                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        this.outline=outline;
+        SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+        FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;UseVisualStyleBackColor=false;Cursor=Cursors.Hand;
     }
-    public static GraphicsPath Shape(Rectangle r, int radius)
+    public static GraphicsPath Shape(Rectangle r,int radius)
     {
-        GraphicsPath p = new GraphicsPath();
-        int d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
-        if (d < 2) { p.AddRectangle(r); return p; }
-        p.AddArc(r.Left,r.Top,d,d,180,90);
-        p.AddArc(r.Right-d,r.Top,d,d,270,90);
-        p.AddArc(r.Right-d,r.Bottom-d,d,d,0,90);
-        p.AddArc(r.Left,r.Bottom-d,d,d,90,90);
-        p.CloseFigure(); return p;
+        int d=Math.Min(radius*2,Math.Min(r.Width,r.Height));
+        if(d<2){var p=new GraphicsPath();p.AddRectangle(r);return p;}
+        return ModernSheetMenu.Round(r,radius);
     }
+    protected override void OnMouseEnter(EventArgs e){hovered=true;base.OnMouseEnter(e);Invalidate();}
+    protected override void OnMouseLeave(EventArgs e){hovered=pressed=false;base.OnMouseLeave(e);Invalidate();}
+    protected override void OnMouseDown(MouseEventArgs e){if(e.Button==MouseButtons.Left)pressed=true;base.OnMouseDown(e);Invalidate();}
+    protected override void OnMouseUp(MouseEventArgs e){pressed=false;base.OnMouseUp(e);Invalidate();}
+    protected override void OnMouseCaptureChanged(EventArgs e){if(!Capture)pressed=false;base.OnMouseCaptureChanged(e);Invalidate();}
+    protected override void OnGotFocus(EventArgs e){base.OnGotFocus(e);Invalidate();}
+    protected override void OnLostFocus(EventArgs e){pressed=false;base.OnLostFocus(e);Invalidate();}
+    protected override void OnEnabledChanged(EventArgs e){base.OnEnabledChanged(e);Invalidate();}
     protected override void OnPaint(PaintEventArgs e)
     {
-        Graphics g = e.Graphics;
-        g.Clear(Parent != null ? Parent.BackColor : BackColor);
-        if (Width < 3 || Height < 3) return;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        Rectangle r = new Rectangle(1,1,Width-2,Height-2);
-        using(GraphicsPath path=Shape(r,Math.Max(4,Math.Min(10,Height/7))))
-        using(SolidBrush fill=new SolidBrush(BackColor))
+        Graphics g=e.Graphics;g.Clear(Parent==null?BackColor:Parent.BackColor);
+        if(Width<3||Height<3)return;
+        g.SmoothingMode=SmoothingMode.AntiAlias;float dpi=ShporaDesign.Dpi(g);
+        Color fg=Enabled?ForeColor:ModernSheetMenu.Blend(BackColor,ForeColor,40);
+        bool active=Enabled&&(hovered||pressed||(Focused&&ShowFocusCues));
+        Color fill=Swatch?BackColor:ModernSheetMenu.Blend(BackColor,ForeColor,Selected?18:active?(pressed?15:9):0);
+        Rectangle r=new Rectangle(1,1,Width-2,Height-2);
+        using(GraphicsPath path=Shape(r,Math.Max(3,(int)Math.Round(8*dpi))))
+        using(Brush b=new SolidBrush(fill))
         {
-            g.FillPath(fill,path);
-            if(outline) using(Pen pen=new Pen(ForeColor,1.4f)) g.DrawPath(pen,path);
+            g.FillPath(b,path);
+            if(outline||(Swatch&&(Selected||active)))
+            {
+                Color stroke=Swatch&&ShporaDesign.Contrast(BackColor,fg)<3? (ShporaDesign.Contrast(BackColor,Color.White)>ShporaDesign.Contrast(BackColor,Color.Black)?Color.White:Color.Black):fg;
+                using(Pen pen=new Pen(Swatch?stroke:ModernSheetMenu.Blend(BackColor,stroke,40),Math.Max(1,dpi)))g.DrawPath(pen,path);
+            }
+        }
+        Rectangle textBox=new Rectangle(3,0,Math.Max(1,Width-6),Height);
+        if(GlyphId!=null)
+        {
+            int side=Math.Min(Width,Math.Max(22,(int)Math.Round(24*dpi)));
+            Rectangle glyphBox=String.IsNullOrEmpty(Text)?ClientRectangle:new Rectangle(GlyphTrailing?Width-side-2:2,0,side,Height);
+            ShporaDesign.Draw(g,GlyphId,ShporaDesign.Centered(glyphBox,24*dpi),fg);
+            if(!String.IsNullOrEmpty(Text)){if(!GlyphTrailing)textBox.X+=side;textBox.Width=Math.Max(1,textBox.Width-side);}
         }
         if(!String.IsNullOrEmpty(Text))
-            TextRenderer.DrawText(g,Text,Font,ClientRectangle,ForeColor,
-                TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
+        {
+            var flags=TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix;
+            flags|=TextAlign==ContentAlignment.MiddleLeft?TextFormatFlags.Left:TextAlign==ContentAlignment.MiddleRight?TextFormatFlags.Right:TextFormatFlags.HorizontalCenter;
+            TextRenderer.DrawText(g,Text,Font,textBox,fg,flags);
+        }
+        if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,new Rectangle(2,2,Math.Max(1,Width-4),Math.Max(1,Height-4)));
     }
 }
 
@@ -923,8 +968,9 @@ public sealed class PickerPane : Panel
     readonly SheetData data;
     readonly Action pick;
     readonly Func<bool> save;
-    readonly Button swatch = new PickerRoundButton(false);
-    readonly Button hex = new Button(), rgb = new Button(), cmyk = new Button();
+    readonly PickerRoundButton swatch = new PickerRoundButton(false){Swatch=true};
+    readonly PickerRoundButton hex = new PickerRoundButton(false){GlyphId="copy",GlyphTrailing=true},
+        rgb = new PickerRoundButton(false){GlyphId="copy",GlyphTrailing=true}, cmyk = new PickerRoundButton(false){GlyphId="copy",GlyphTrailing=true};
     readonly Button clear = new PickerRoundButton(true);
     readonly List<Button> samples = new List<Button>();
     readonly ToolTip hint = new ToolTip();
@@ -947,7 +993,7 @@ public sealed class PickerPane : Panel
         swatch.FlatAppearance.BorderSize = 1;
         for (int i = 0; i < 20; i++)
         {
-            Button button = new PickerRoundButton(false);
+            Button button = new PickerRoundButton(false){Swatch=true};
             int index = i;
             Configure(button, "Проба " + (i + 1), delegate
             {
@@ -966,7 +1012,7 @@ public sealed class PickerPane : Panel
     {
         b.FlatStyle = FlatStyle.Flat; b.FlatAppearance.BorderSize = 0;
         b.UseVisualStyleBackColor = false; b.Cursor = Cursors.Hand;
-        b.TabStop = false; b.AccessibleName = title; b.TextAlign = ContentAlignment.MiddleLeft;
+        b.TabStop = true; b.AccessibleName = title; b.TextAlign = ContentAlignment.MiddleLeft;
         b.Click += delegate { action(); };
         hint.SetToolTip(b, title); Controls.Add(b);
     }
@@ -1014,7 +1060,7 @@ public sealed class PickerPane : Panel
             int text = Math.Max(TextRenderer.MeasureText(hex.Text,hex.Font).Width,
                 Math.Max(TextRenderer.MeasureText(rgb.Text,rgb.Font).Width,TextRenderer.MeasureText(cmyk.Text,cmyk.Font).Width));
             int clearWidth = Math.Max(side+20,TextRenderer.MeasureText("Очистить",clear.Font).Width+26);
-            int minWidth = Math.Max(180,Math.Max(side+12+text+22,clearWidth+24));
+            int minWidth = Math.Max(180,Math.Max(side+12+text+49,clearWidth+24));
             int contentWidth = Math.Max(minWidth-18,ClientSize.Width);
             int rows=HistoryRows(data.PickerHistory.Count,contentWidth,chip);
             int historyHeight=rows==0?0:9+rows*chip+(rows-1)*2;
@@ -1075,7 +1121,8 @@ public sealed class PickerPane : Panel
             samples[i].Visible = exists;
             Color c = exists ? Color.FromArgb(data.PickerHistory[i]) : BackColor;
             SetSwatch(samples[i], c);
-            samples[i].FlatAppearance.BorderColor = exists && c.ToArgb() == data.PickedColor ? ForeColor : BackColor;
+            ((PickerRoundButton)samples[i]).Selected=exists&&c.ToArgb()==data.PickedColor;
+            samples[i].Invalidate();
             hint.SetToolTip(samples[i], exists ? HexCode(c) : "Нет пробы");
         }
         Arrange(); Invalidate();
@@ -1335,36 +1382,29 @@ static class DoomBundle
 
 sealed class ChecklistMark : CheckBox
 {
+    bool hovered;
     public ChecklistMark()
     {
         AutoSize=false; AccessibleName="Выполнено"; Cursor=Cursors.Hand;
         SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);
         CheckedChanged+=delegate{Invalidate();};
     }
+    protected override void OnMouseEnter(EventArgs e){hovered=true;base.OnMouseEnter(e);Invalidate();}
+    protected override void OnMouseLeave(EventArgs e){hovered=false;base.OnMouseLeave(e);Invalidate();}
     protected override void OnPaint(PaintEventArgs e)
     {
         Graphics g=e.Graphics;g.Clear(BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;
+        if(Enabled&&hovered&&Width>3&&Height>3)using(GraphicsPath path=PickerRoundButton.Shape(new Rectangle(1,1,Width-2,Height-2),6))using(Brush b=new SolidBrush(ModernSheetMenu.Blend(BackColor,ForeColor,9)))g.FillPath(b,path);
         ShporaDesign.Draw(g,Checked?"checked":"unchecked",ShporaDesign.Centered(ClientRectangle,24*ShporaDesign.Dpi(g)),ForeColor);
         if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,ClientRectangle);
     }
 }
 
-sealed class ChecklistAction : Button
+sealed class ChecklistAction : PickerRoundButton
 {
-    readonly int kind; // 0: remove, 1: up, 2: down
-    public ChecklistAction(int kind,string label)
+    public ChecklistAction(int kind,string label):base(false)
     {
-        this.kind=kind;AccessibleName=label;Cursor=Cursors.Hand;FlatStyle=FlatStyle.Flat;
-        FlatAppearance.BorderSize=0;UseVisualStyleBackColor=false;
-        SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);
-        EnabledChanged+=delegate{Invalidate();};
-    }
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        Graphics g=e.Graphics;g.Clear(BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;
-        Color color=Enabled?ForeColor:Color.FromArgb((ForeColor.R+BackColor.R*3)/4,(ForeColor.G+BackColor.G*3)/4,(ForeColor.B+BackColor.B*3)/4);
-        ShporaDesign.Draw(g,kind==0?"close":kind==1?"up":"down",ShporaDesign.Centered(ClientRectangle,24*ShporaDesign.Dpi(g)),color);
-        if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,ClientRectangle);
+        GlyphId=kind==0?"close":kind==1?"up":"down";AccessibleName=label;
     }
 }
 
@@ -1374,6 +1414,7 @@ public sealed class ChecklistPane : Panel
     readonly Action changed, titleChanged;
     readonly TextBox title=new TextBox();
     readonly Label count=new Label();
+    readonly PickerRoundButton add=new PickerRoundButton(false){GlyphId="add",AccessibleName="Добавить задачу"};
     readonly FlowLayoutPanel list=new FlowLayoutPanel();
     readonly List<Row> rows=new List<Row>();
     readonly ToolTip hint=new ToolTip();
@@ -1393,7 +1434,8 @@ public sealed class ChecklistPane : Panel
         count.TextAlign=ContentAlignment.MiddleRight;
         list.FlowDirection=FlowDirection.TopDown;list.WrapContents=false;list.AutoScroll=true;
         list.Padding=new Padding(0);list.Margin=new Padding(0);
-        Controls.AddRange(new Control[]{title,count,list});
+        Controls.AddRange(new Control[]{title,count,add,list});
+        add.Click+=delegate{AddTask(data.ChecklistTasks.Count);};hint.SetToolTip(add,"Добавить задачу");
         hint.SetToolTip(title,"Название списка");
         Resize+=delegate{Arrange();};
         list.ClientSizeChanged+=delegate{LayoutRows();};
@@ -1421,8 +1463,10 @@ public sealed class ChecklistPane : Panel
     {
         int h=H,w=Math.Max(1,ClientSize.Width-8);
         int cw=Math.Min(w/3,Math.Max(46,TextRenderer.MeasureText(count.Text,Font).Width+4));
-        title.Bounds=new Rectangle(4,4+Math.Max(0,(h-title.PreferredHeight)/2),Math.Max(1,w-cw-7),title.PreferredHeight);
-        count.Bounds=new Rectangle(4+w-cw,4,cw,h);
+        int action=Math.Max(24,h);
+        title.Bounds=new Rectangle(4,4+Math.Max(0,(h-title.PreferredHeight)/2),Math.Max(1,w-cw-action-10),title.PreferredHeight);
+        count.Bounds=new Rectangle(4+w-cw-action-3,4,cw,h);
+        add.Bounds=new Rectangle(4+w-action,4,action,h);
         list.Bounds=new Rectangle(4,h+13,w,Math.Max(1,ClientSize.Height-h-18));
         LayoutRows();
     }
@@ -1493,7 +1537,7 @@ public sealed class ChecklistPane : Panel
             pane.Size=new Size(300,220);
             if(pane.rows.Count!=2||pane.count.Text!="1/2"||
                pane.list.Bottom>pane.ClientSize.Height||pane.list.Top<=pane.count.Bottom||
-               pane.title.Right>pane.count.Left)return false;
+               pane.title.Right>pane.count.Left||pane.count.Right>pane.add.Left||pane.add.GlyphId!="add")return false;
             if(!pane.CopyContent().Contains("☑ Макет")||!pane.CopyContent().Contains("☐ Печать"))return false;
             if(pane.rows[0].CanMoveUp||!pane.rows[0].CanMoveDown||pane.rows[1].CanMoveDown)return false;
         }
@@ -1501,7 +1545,7 @@ public sealed class ChecklistPane : Panel
         {
             empty.Size=new Size(300,220);
             if(empty.rows.Count!=1||empty.count.Text!="0/1")return false;
-            empty.AddTask(1);if(empty.rows.Count!=2||empty.count.Text!="0/2")return false;
+            empty.add.PerformClick();if(empty.rows.Count!=2||empty.count.Text!="0/2")return false;
             empty.RemoveTask(empty.data.ChecklistTasks[1]);empty.RemoveTask(empty.data.ChecklistTasks[0]);
             return empty.rows.Count==1&&empty.data.ChecklistTasks.Count==1&&empty.count.Text=="0/1";
         }
@@ -1577,8 +1621,8 @@ public sealed class DoomPane : Panel
     readonly Func<bool> save;
     readonly Label title=new Label(), engineLabel=new Label(), wadLabel=new Label(), status=new Label();
     readonly TextBox engine=new TextBox(), wad=new TextBox();
-    readonly Button browseEngine=new PickerRoundButton(true), browseWad=new PickerRoundButton(true),
-        play=new PickerRoundButton(true), defaultGame=new PickerRoundButton(true), licenses=new PickerRoundButton(true);
+    readonly PickerRoundButton browseEngine=new PickerRoundButton(false){GlyphId="folder"}, browseWad=new PickerRoundButton(false){GlyphId="folder"},
+        play=new PickerRoundButton(true), defaultGame=new PickerRoundButton(true);
     readonly Panel host=new Panel();
     readonly ToolTip hint=new ToolTip();
     readonly System.Windows.Forms.Timer poll=new System.Windows.Forms.Timer();
@@ -1607,19 +1651,19 @@ public sealed class DoomPane : Panel
         engineLabel.Text="Движок (.exe)";wadLabel.Text="Игровой файл (.wad)";
         engine.ReadOnly=wad.ReadOnly=true;
         engine.BorderStyle=wad.BorderStyle=BorderStyle.FixedSingle;
-        browseEngine.Text=browseWad.Text="…";play.Text="Играть";
-        defaultGame.Text="Встроенная игра";licenses.Text="Лицензии";
-        foreach(Button button in new Button[]{browseEngine,browseWad,play,defaultGame,licenses})
+        browseEngine.AccessibleName="Выбрать движок";browseWad.AccessibleName="Выбрать игровой файл";
+        hint.SetToolTip(browseEngine,browseEngine.AccessibleName);hint.SetToolTip(browseWad,browseWad.AccessibleName);play.Text="Играть";
+        defaultGame.Text="Встроенная игра";
+        foreach(Button button in new Button[]{browseEngine,browseWad,play,defaultGame})
         {
             button.FlatStyle=FlatStyle.Flat;button.UseVisualStyleBackColor=false;button.Cursor=Cursors.Hand;
         }
         status.AutoEllipsis=true;
         host.BackColor=Color.Black;host.Visible=false;host.TabStop=true;
-        Controls.AddRange(new Control[]{host,title,engineLabel,wadLabel,engine,wad,browseEngine,browseWad,play,defaultGame,licenses,status});
+        Controls.AddRange(new Control[]{host,title,engineLabel,wadLabel,engine,wad,browseEngine,browseWad,play,defaultGame,status});
         browseEngine.Click+=delegate{Choose(true);};
         browseWad.Click+=delegate{Choose(false);};
         defaultGame.Click+=delegate{data.DoomExecutable="";data.DoomWad="";save();RefreshUi();};
-        licenses.Click+=delegate{Prepare(false);};
         play.Click+=delegate{Prepare(true);};
         Resize+=delegate{Arrange();};
         host.Resize+=delegate{UpdateViewportShape();FitGame();Invalidate();};
@@ -1642,7 +1686,7 @@ public sealed class DoomPane : Panel
     void RefreshUi()
     {
         bool running=game!=null;
-        title.Visible=!running;status.Visible=!running;play.Visible=!running;licenses.Visible=!running&&!preparing;
+        title.Visible=!running;status.Visible=!running;play.Visible=!running;
         bool settings=!running&&configuring&&!preparing;
         engineLabel.Visible=wadLabel.Visible=engine.Visible=wad.Visible=browseEngine.Visible=browseWad.Visible=defaultGame.Visible=settings;
         host.Visible=running;
@@ -1658,13 +1702,10 @@ public sealed class DoomPane : Panel
         using(DoomPane pane=new DoomPane(new SheetData(),delegate{return true;}))
         {
             pane.Size=new Size(400,340);
-            if(!(pane.play is PickerRoundButton)||!(pane.licenses is PickerRoundButton))return false;
-            if(pane.licenses.Top<=pane.play.Bottom||
-               Math.Abs(pane.licenses.Left+pane.licenses.Right-pane.ClientSize.Width)>1||
-               pane.ClientSize.Height-pane.licenses.Bottom!=4)return false;
+            if(pane.play.Bottom>pane.ClientSize.Height||pane.browseEngine.GlyphId!="folder"||pane.browseWad.GlyphId!="folder")return false;
             pane.ToggleSettings();
             pane.Size=new Size(400,pane.MinimumLeafSize.Height);
-            if(pane.defaultGame.Bottom>=pane.licenses.Top)return false;
+            if(!pane.SettingsExpanded||pane.defaultGame.Bottom>=pane.ClientSize.Height)return false;
             pane.host.Size=new Size(200,150);
             pane.UpdateViewportShape();
             return pane.host.Region!=null&&!pane.host.Region.IsVisible(0,0)&&pane.host.Region.IsVisible(100,75);
@@ -1672,6 +1713,8 @@ public sealed class DoomPane : Panel
     }
 
     public bool IsRunning { get { return game!=null; } }
+    public bool SettingsExpanded { get { return configuring; } }
+    public void ShowLicenses(){Prepare(false);}
     public void ToggleSettings()
     {
         if(game!=null||preparing)return;
@@ -1698,8 +1741,6 @@ public sealed class DoomPane : Panel
         title.Bounds=new Rectangle(margin,margin,w,h);
         status.Bounds=new Rectangle(margin,margin+h+5,w,h);
         play.Bounds=new Rectangle(margin,margin+2*h+13,w,h+8);
-        int licenseWidth=Math.Min(w,Math.Max(TextRenderer.MeasureText(licenses.Text,Font).Width+38, w*2/5));
-        licenses.Bounds=new Rectangle((ClientSize.Width-licenseWidth)/2,Math.Max(0,ClientSize.Height-h-8),licenseWidth,h+4);
         int y=margin+3*h+30;
         engineLabel.Bounds=new Rectangle(margin,y,w,h);
         engine.Bounds=new Rectangle(margin,y+h,Math.Max(5,w-btn-5),h);
@@ -1874,7 +1915,7 @@ public sealed class CalculatorPane : Panel
     readonly Action<bool> copy;
     readonly TableLayoutPanel table = new TableLayoutPanel();
     readonly TableLayoutPanel keys = new TableLayoutPanel();
-    readonly Button result = new Button();
+    readonly PickerRoundButton result = new PickerRoundButton(false){GlyphId="copy",GlyphTrailing=true};
     readonly List<Button> keyButtons = new List<Button>();
     readonly ToolTip hint = new ToolTip();
     public readonly TextBox Input = new TextBox();
@@ -1906,7 +1947,7 @@ public sealed class CalculatorPane : Panel
         result.UseVisualStyleBackColor = false;
         result.TextAlign = ContentAlignment.MiddleRight;
         result.AutoEllipsis = true;
-        result.TabStop = false;
+        result.TabStop = true;
         result.AccessibleName = "Результат — нажмите для копирования";
         result.Click += delegate { copy(false); };
         hint.SetToolTip(result, "Нажмите для копирования результата");
@@ -1921,7 +1962,7 @@ public sealed class CalculatorPane : Panel
         for (int i = 0; i < labels.Length; i++)
         {
             string key = labels[i];
-            Button b = new Button();
+            Button b = new PickerRoundButton(true);
             b.Text = key;
             b.Dock = DockStyle.Fill;
             b.Margin = new Padding(1);
@@ -1929,7 +1970,7 @@ public sealed class CalculatorPane : Panel
             b.FlatStyle = FlatStyle.Flat;
             b.FlatAppearance.BorderSize = 1;
             b.UseVisualStyleBackColor = false;
-            b.TabStop = false;
+            b.TabStop = true;
             b.Click += delegate { Press(key); };
             keyButtons.Add(b);
             keys.Controls.Add(b, i % 4, i / 4);
@@ -2011,6 +2052,7 @@ public sealed class CalculatorPane : Panel
     void ShowResult(string value)
     {
         result.Text = String.IsNullOrEmpty(value) ? "= " : "= " + value;
+        result.GlyphId=String.IsNullOrEmpty(value)?null:"copy";result.Invalidate();
     }
 
     void Press(string key)
@@ -2048,7 +2090,7 @@ public sealed class CalculatorPane : Panel
         catch (Exception ex)
         {
             data.CalcResult = "";
-            result.Text = "Ошибка: " + ex.Message;
+            result.Text = "Ошибка: " + ex.Message;result.GlyphId=null;result.Invalidate();
         }
         changed();
     }
@@ -2258,7 +2300,7 @@ public class UpdateDialog : Form
     int Px(int n){return Math.Max(1,(int)Math.Round(n*scale));}
     MenuTile MakeTile(string text,bool framed,Font font,Action action,Color stroke)
     {
-        var b=new MenuTile(text,null,Color.Empty,framed,false,surface,ink,stroke,hover,scale);
+        var b=new MenuTile(text,text=="Обновить"?"update":"export",Color.Empty,framed,true,surface,ink,stroke,hover,scale);
         b.Font=font;b.AccessibleName=text;b.Click+=delegate{action();};return b;
     }
     protected override void OnPaint(PaintEventArgs e)

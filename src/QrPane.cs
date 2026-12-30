@@ -86,11 +86,9 @@ sealed class QrContactDialog : Form
             box.Bounds=new Rectangle(7,Math.Max(2,(h-box.PreferredHeight)/2),frame.Width-14,box.PreferredHeight);
             fields[i]=box;frame.Controls.Add(box);Controls.Add(label);Controls.Add(frame);
         }
-        int by=12+8*(h+6),bw=(w-30)/2;
-        Button cancel=new PickerRoundButton(true){Text="Отмена",Bounds=new Rectangle(12,by,bw,h),BackColor=paper,ForeColor=ink};
-        Button ok=new PickerRoundButton(true){Text="Готово",Bounds=new Rectangle(18+bw,by,bw,h),BackColor=paper,ForeColor=ink};
-        foreach(Button b in new Button[]{ok,cancel}){b.FlatStyle=FlatStyle.Flat;b.UseVisualStyleBackColor=false;b.Cursor=Cursors.Hand;Controls.Add(b);}
-        cancel.DialogResult=DialogResult.Cancel;CancelButton=cancel;AcceptButton=ok;
+        int by=12+8*(h+6);
+        Button ok=new PickerRoundButton(true){Text="Готово",Bounds=new Rectangle(12,by,w-24,h),BackColor=paper,ForeColor=ink};
+        Controls.Add(ok);AcceptButton=ok;
         ok.Click+=delegate
         {
             QrContact result=new QrContact{First=fields[0].Text,Last=fields[1].Text,Company=fields[2].Text,Job=fields[3].Text,Phone=fields[4].Text,Email=fields[5].Text,Website=fields[6].Text,Address=fields[7].Text};
@@ -490,9 +488,9 @@ public sealed class QrPane : Panel
     readonly TextBox input=new TextBox(),size=new TextBox();
     readonly Panel field=new QrBufferedPanel();
     readonly QrPreview preview=new QrPreview();
-    readonly Button square=new PickerRoundButton(true), round=new PickerRoundButton(true),
-        fg=new PickerRoundButton(true),bg=new PickerRoundButton(true),trans=new PickerRoundButton(true),
-        logo=new PickerRoundButton(true),png=new PickerRoundButton(true),svg=new PickerRoundButton(true);
+    readonly PickerRoundButton square=new PickerRoundButton(true), round=new PickerRoundButton(true),
+        fg=new PickerRoundButton(true){Swatch=true},bg=new PickerRoundButton(true){Swatch=true},trans=new PickerRoundButton(false){TextAlign=ContentAlignment.MiddleLeft},
+        logo=new PickerRoundButton(true),png=new PickerRoundButton(true){GlyphId="export"},svg=new PickerRoundButton(true){GlyphId="export"};
     readonly Button textMode=new PickerRoundButton(true),cardMode=new PickerRoundButton(true),editCard=new PickerRoundButton(true),blocks=new PickerRoundButton(true),dots=new PickerRoundButton(true);
     readonly Label status=new Label(),px=new Label(),contactInfo=new Label(),logoSize=new Label();
     readonly QrLogoSlider logoSlider=new QrLogoSlider();
@@ -521,7 +519,7 @@ public sealed class QrPane : Panel
             using(GraphicsPath path=PickerRoundButton.Shape(new Rectangle(1,1,field.Width-2,field.Height-2),7))
             using(Pen pen=new Pen(ink,1f))e.Graphics.DrawPath(pen,path);
         };
-        square.Text="Квадрат";round.Text="Круг";blocks.Text="Квадратики";dots.Text="Точки";fg.Text="Цвет кода";bg.Text="Фон";trans.Text="Прозрачный";logo.Text="Лого";
+        square.Text="Квадрат";round.Text="Круг";blocks.Text="Квадратики";dots.Text="Точки";fg.Text="Цвет кода";bg.Text="Фон кода";trans.Text="Прозрачный";logo.Text="Лого";
         png.Text="PNG";svg.Text="SVG";status.AutoEllipsis=true;status.TextAlign=ContentAlignment.MiddleCenter;
         foreach(Button b in new Button[]{square,round,blocks,dots,fg,bg,trans,logo,png,svg,textMode,cardMode,editCard})
         {b.FlatStyle=FlatStyle.Flat;b.UseVisualStyleBackColor=false;b.Cursor=Cursors.Hand;}
@@ -538,7 +536,8 @@ public sealed class QrPane : Panel
         textMode.Click+=delegate{data.QrVCard=false;Changed();FocusInput();};
         cardMode.Click+=delegate
         {
-            if(data.QrVCard||String.IsNullOrWhiteSpace(data.QrContactData.DisplayName))EditContact();
+            if(data.QrVCard)return;
+            if(String.IsNullOrWhiteSpace(data.QrContactData.DisplayName))EditContact();
             else {data.QrVCard=true;Changed();}
         };
         editCard.Click+=delegate{EditContact();};
@@ -551,7 +550,6 @@ public sealed class QrPane : Panel
         fg.Click+=delegate{Pick(false);};bg.Click+=delegate{Pick(true);};
         trans.Click+=delegate{data.QrTransparent=!data.QrTransparent;Changed();};
         logo.Click+=delegate{if(String.IsNullOrEmpty(data.QrLogo))ChooseLogo();else{data.QrLogo="";Changed();}};
-        logo.MouseUp+=delegate(object sender,MouseEventArgs e){if(e.Button==MouseButtons.Right){data.QrLogo="";Changed();}};
         png.Click+=delegate{Export(false);};svg.Click+=delegate{Export(true);};
         timer.Interval=250;timer.Tick+=delegate{timer.Stop();Generate();};
         Resize+=delegate{Arrange();};
@@ -559,7 +557,7 @@ public sealed class QrPane : Panel
         loading=false;ApplyStyle(BackColor,ForeColor,Font);Generate();
     }
     int H{get{return Math.Max(26,TextRenderer.MeasureText("M",Font).Height+8);}}
-    public Size MinimumLeafSize{get{return new Size(Math.Max(310,TextRenderer.MeasureText("Прозрачный",Font).Width*2+42),Math.Max(480,H*11+155));}}
+    public Size MinimumLeafSize{get{return new Size(Math.Max(310,(TextRenderer.MeasureText("Прозрачный",Font).Width+30)*2+42),Math.Max(480,H*11+155));}}
     public void FocusInput(){if(data.QrVCard)editCard.Focus();else{input.Focus();input.SelectionStart=input.TextLength;}}
     static Color Mix(Color a,Color b){return Color.FromArgb((a.R*4+b.R)/5,(a.G*4+b.G)/5,(a.B*4+b.B)/5);}
     public void ApplyStyle(Color background,Color foreground,Font font)
@@ -583,11 +581,12 @@ public sealed class QrPane : Panel
         bool dotMode=data.QrDotMode==1||(data.QrDotMode<0&&data.QrRound);
         blocks.BackColor=dotMode?paper:Mix(paper,ink);dots.BackColor=dotMode?Mix(paper,ink):paper;
         hint.SetToolTip(round,data.QrWideMargin?"Круг — стандартное поле 4 модуля":"Круг — компактное поле; стандартное поле можно включить в меню ○");
-        trans.BackColor=data.QrTransparent?Mix(paper,ink):paper;
+        trans.BackColor=paper;trans.GlyphId=data.QrTransparent?"checked":"unchecked";trans.Invalidate();
         logo.Text=String.IsNullOrEmpty(data.QrLogo)?"Лого":"Убрать лого";
+        logo.GlyphId=String.IsNullOrEmpty(data.QrLogo)?"add":"close";logo.Invalidate();
         fg.BackColor=Color.FromArgb(data.QrInk);bg.BackColor=Color.FromArgb(data.QrPaper);
-        fg.ForeColor=fg.BackColor.GetBrightness()<.5f?Color.White:Color.Black;
-        bg.ForeColor=bg.BackColor.GetBrightness()<.5f?Color.White:Color.Black;
+        fg.ForeColor=ShporaDesign.Contrast(fg.BackColor,Color.White)>ShporaDesign.Contrast(fg.BackColor,Color.Black)?Color.White:Color.Black;
+        bg.ForeColor=ShporaDesign.Contrast(bg.BackColor,Color.White)>ShporaDesign.Contrast(bg.BackColor,Color.Black)?Color.White:Color.Black;
         hint.SetToolTip(fg,"Цвет кода: "+ColorTranslator.ToHtml(Color.FromArgb(data.QrInk)));
         hint.SetToolTip(bg,"Цвет фона: "+ColorTranslator.ToHtml(Color.FromArgb(data.QrPaper)));
         fg.Invalidate();bg.Invalidate();field.Invalidate();
@@ -726,14 +725,10 @@ public sealed class QrPane : Panel
     }
     public void ShowLicense()
     {
-        using(Form dialog=new Form())
-        using(TextBox box=new TextBox())
         using(Stream stream=typeof(QrPane).Assembly.GetManifestResourceStream("Shpora.Qr.License"))
-        {
-            dialog.Text="ZXing.Net — Apache 2.0";dialog.Size=new Size(650,520);dialog.StartPosition=FormStartPosition.CenterParent;
-            box.Multiline=true;box.ReadOnly=true;box.ScrollBars=ScrollBars.Vertical;box.Dock=DockStyle.Fill;
-            using(StreamReader reader=new StreamReader(stream))box.Text=reader.ReadToEnd();
-            dialog.Controls.Add(box);dialog.ShowDialog(FindForm());
-        }
+        using(StreamReader reader=new StreamReader(stream))
+        using(Form dialog=ShporaTextDialog.Create("ZXing.Net — Apache 2.0",reader.ReadToEnd(),paper,ink))
+            dialog.ShowDialog(FindForm());
     }
+
 }
