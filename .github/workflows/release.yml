@@ -23,9 +23,24 @@ jobs:
         shell: powershell
         run: .\build.ps1
       - uses: actions/upload-artifact@v4
+        if: github.ref != 'refs/heads/tools/palettes-20261231'
         with:
           name: shpora-windows
           path: dist/*
+          if-no-files-found: error
+      - name: Prepare isolated Palettes preview
+        if: github.ref == 'refs/heads/tools/palettes-20261231'
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force build/preview | Out-Null
+          Copy-Item dist/Shpora-Portable.exe build/preview/Shpora-Palettes-Preview.exe
+          (Get-FileHash build/preview/Shpora-Palettes-Preview.exe -Algorithm SHA256).Hash.ToLowerInvariant() + "  Shpora-Palettes-Preview.exe" | Set-Content build/preview/SHA256SUMS.txt -Encoding ASCII
+      - name: Upload isolated Palettes preview
+        if: github.ref == 'refs/heads/tools/palettes-20261231'
+        uses: actions/upload-artifact@v4
+        with:
+          name: shpora-palettes-preview
+          path: build/preview/*
           if-no-files-found: error
       - name: Menu previews
         if: github.ref == 'refs/heads/ui/modern-menu-1.6.2'

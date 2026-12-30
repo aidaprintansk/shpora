@@ -112,6 +112,7 @@ public class SheetManager : ApplicationContext
     readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
     readonly string folder;
     readonly Func<UpdateDialog.ReleaseInfo> updateReader;
+    internal readonly bool PreviewMode;
     bool saveWarning, readFailed;
     bool threadExiting;
     readonly System.Windows.Forms.Timer startupUpdateTimer = new System.Windows.Forms.Timer();
@@ -129,8 +130,9 @@ public class SheetManager : ApplicationContext
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     public SheetManager() : this(null, UpdateDialog.ReadLatest) { }
 
-    internal SheetManager(string storageFolder, Func<UpdateDialog.ReleaseInfo> reader)
+    internal SheetManager(string storageFolder, Func<UpdateDialog.ReleaseInfo> reader, bool previewMode=false)
     {
+        PreviewMode=previewMode;
         folder = storageFolder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Shpora");
         updateReader = reader;
         ShporaLog.Write("manager.start");
@@ -145,11 +147,11 @@ public class SheetManager : ApplicationContext
             SheetData last = null;
             foreach (SheetData d in Data)
                 if (Available(d) && (last == null || d.ClosedAt > last.ClosedAt)) last = d;
-            if (last != null) Open(last); else NewSheet(null);
+            if (last != null) Open(last); else if(PreviewMode) NewPalettes(null); else NewSheet(null);
         }
         startupUpdateTimer.Interval = 1200;
         startupUpdateTimer.Tick += delegate { StartupUpdateTick(); };
-        startupUpdateTimer.Start();
+        if(!PreviewMode)startupUpdateTimer.Start();
     }
 
     void StartupUpdateTick()
@@ -194,6 +196,7 @@ public class SheetManager : ApplicationContext
 
     public void ShowUpdates(Sheet owner)
     {
+        if(PreviewMode)return;
         manualUpdateChecked = true;
         pendingRelease = null;
         startupUpdateTimer.Stop();
@@ -224,7 +227,7 @@ public class SheetManager : ApplicationContext
         trayIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         if (trayIcon == null) trayIcon = (Icon)SystemIcons.Application.Clone();
         tray.Icon = trayIcon;
-        tray.Text = "Шпора";
+        tray.Text = PreviewMode?"Шпора — тест палитр":"Шпора";
         trayMenu.ShowImageMargin=false;trayMenu.ShowCheckMargin=false;
         var theme=ShporaDesign.Palette("note");
         trayMenu.BackColor=theme.Paper;trayMenu.ForeColor=theme.Ink;
@@ -460,6 +463,7 @@ public class SheetManager : ApplicationContext
     }
     public bool StartupEnabled()
     {
+        if(PreviewMode)return false;
         try
         {
             using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey))
@@ -470,6 +474,7 @@ public class SheetManager : ApplicationContext
     }
     public void SetStartup(bool enabled)
     {
+        if(PreviewMode)return;
         try
         {
             using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKey))
@@ -733,7 +738,7 @@ public class Sheet : Form
                 popup.Row("Скруглённые углы",delegate {
                     data.RoundedCorners=!data.RoundedCorners;ApplyCorners();Invalidate();manager.Save();popup.RefreshPage();
                 },data.RoundedCorners?"checked":"unchecked",true,false);
-                popup.Row("Запускать вместе с Windows",delegate {
+                if(!manager.PreviewMode)popup.Row("Запускать вместе с Windows",delegate {
                     // Registry access can show an error dialog. Close first and reload the actual setting.
                     popup.Run(delegate {manager.SetStartup(!manager.StartupEnabled());},"settings");
                 },manager.StartupEnabled()?"checked":"unchecked",true,false);
@@ -761,8 +766,8 @@ public class Sheet : Form
                         popup.Row("Лицензии оптимизатора",delegate {popup.Run(imageOptimizer.ShowLicenses);});
                     }
                 }
-                popup.Row("Обновление",delegate {popup.Run(delegate {manager.ShowUpdates(this);});},"update",true,false);
-                popup.Footer("Версия "+UpdateDialog.CurrentVersion);
+                if(!manager.PreviewMode)popup.Row("Обновление",delegate {popup.Run(delegate {manager.ShowUpdates(this);});},"update",true,false);
+                popup.Footer(manager.PreviewMode?"Тест палитр · "+UpdateDialog.CurrentVersion:"Версия "+UpdateDialog.CurrentVersion);
                 return;
             case "sizes":
                 popup.Header("Размер шрифта","settings");
@@ -1371,7 +1376,7 @@ static class DoomBundle
     }
     public static string[] Ensure()
     {
-        string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Shpora","games");
+        string root=Path.Combine(Program.ProfileFolder,"games");
         Directory.CreateDirectory(root);
         string dir=Path.Combine(root,BundleName);
         string[] existing=Paths(dir);
@@ -2768,9 +2773,17 @@ static class UpdateAgent
 
 static class Program
 {
+    internal static bool IsPreview {get;private set;}
+    internal static string ProfileFolder {get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),IsPreview?"Shpora-Palettes-Preview":"Shpora");}}
+#if SHPORA_PALETTES_PREVIEW
+    const bool PreviewBuild=true;
+#else
+    const bool PreviewBuild=false;
+#endif
     static int SelfTest()
     {
         if(!ShporaDesign.SelfTest()) return 21;
+
         if(!PaletteEngine.SelfTest()||!PalettePane.VerifyLayout()) return 24;
         if (PickerPane.HexCode(Color.FromArgb(26, 43, 252)) != "#1A2BFC") return 8;
         if (PickerPane.HistoryRows(20, 200, 25) != 3 || PickerPane.HistoryRows(4, 200, 25) != 1 || PickerPane.HistoryRows(0, 100, 25) != 0) return 10;
@@ -2837,6 +2850,9 @@ static class Program
         bool selfTest=args.Length==1 && args[0]=="--self-test";
         bool uiTest=args.Length==1 && args[0]=="--ui-test";
         bool updater=args.Length==6 && args[0]=="--apply-update";
+        IsPreview=PreviewBuild&&!selfTest&&!uiTest;
+        if(IsPreview&&updater)return 1;
+        if(IsPreview)ShporaLog.UseTestFolder(Path.Combine(ProfileFolder,"logs"));
         if(selfTest||uiTest) ShporaLog.UseTestFolder(Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"..","build","test-logs")));
         AppDomain.CurrentDomain.UnhandledException += delegate(object sender,UnhandledExceptionEventArgs e)
         {
@@ -2845,7 +2861,7 @@ static class Program
         AppDomain.CurrentDomain.ProcessExit += delegate { ShporaLog.Write("process.exit"); };
         try
         {
-            ShporaLog.Write("process.start version="+UpdateDialog.CurrentVersion+" mode="+(selfTest?"self-test":uiTest?"ui-test":updater?"updater":"normal"));
+            ShporaLog.Write("process.start version="+UpdateDialog.CurrentVersion+" mode="+(selfTest?"self-test":uiTest?"ui-test":updater?"updater":IsPreview?"palettes-preview":"normal"));
             QrLibrary.InstallResolver();
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
             if(selfTest) { int code=SelfTest(); ShporaLog.Write("self-test.exit code="+code); return code; }
@@ -2854,10 +2870,10 @@ static class Program
             Application.SetCompatibleTextRenderingDefault(false);
             if(uiTest) return UiRegression.Run();
             bool first;
-            using (Mutex mutex = new Mutex(true, @"Local\ShporaNotes", out first))
+            using (Mutex mutex = new Mutex(true, IsPreview?@"Local\ShporaPalettesPreview":@"Local\ShporaNotes", out first))
             {
-                if (!first) { ShporaLog.Write("process.duplicate"); MessageBox.Show("Шпора уже запущена."); return 0; }
-                Application.Run(new SheetManager());
+                if (!first) { ShporaLog.Write("process.duplicate"); MessageBox.Show(IsPreview?"Тест палитр уже запущен.":"Шпора уже запущена."); return 0; }
+                Application.Run(IsPreview?new SheetManager(ProfileFolder,delegate{return null;},true):new SheetManager());
             }
             ShporaLog.Write("process.normal_exit");
             return 0;
