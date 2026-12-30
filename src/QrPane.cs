@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Text;
 using System.Globalization;
@@ -492,13 +492,15 @@ public sealed class QrPane : Panel
         fg=new PickerRoundButton(true){Swatch=true},bg=new PickerRoundButton(true){Swatch=true},trans=new PickerRoundButton(false){TextAlign=ContentAlignment.MiddleLeft},
         logo=new PickerRoundButton(true),png=new PickerRoundButton(true){GlyphId="export"},svg=new PickerRoundButton(true){GlyphId="export"};
     readonly Button textMode=new PickerRoundButton(true),cardMode=new PickerRoundButton(true),editCard=new PickerRoundButton(true),blocks=new PickerRoundButton(true),dots=new PickerRoundButton(true);
+    readonly PickerRoundButton appearance=new PickerRoundButton(false){GlyphId="expand-block",Text="Оформление",TextAlign=ContentAlignment.MiddleLeft,AccessibleName="Раскрыть оформление"};
     readonly Label status=new Label(),px=new Label(),contactInfo=new Label(),logoSize=new Label();
     readonly QrLogoSlider logoSlider=new QrLogoSlider();
     readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
     readonly ToolTip hint=new ToolTip();
     Color ink,paper;
     QrDesign design;
-    bool valid,loading;
+    bool valid,loading,appearanceExpanded;
+    int beforeExpandHeight,autoExpandHeight;
     public QrPane(SheetData d,Action save)
     {
         data=d;changed=save;loading=true;
@@ -523,7 +525,9 @@ public sealed class QrPane : Panel
         png.Text="PNG";svg.Text="SVG";status.AutoEllipsis=true;status.TextAlign=ContentAlignment.MiddleCenter;
         foreach(Button b in new Button[]{square,round,blocks,dots,fg,bg,trans,logo,png,svg,textMode,cardMode,editCard})
         {b.FlatStyle=FlatStyle.Flat;b.UseVisualStyleBackColor=false;b.Cursor=Cursors.Hand;}
-        Controls.AddRange(new Control[]{textMode,cardMode,field,square,round,blocks,dots,fg,bg,trans,logo,logoSize,logoSlider,preview,status,size,px,png,svg});
+        Controls.AddRange(new Control[]{textMode,cardMode,field,appearance,square,round,blocks,dots,fg,bg,trans,logo,logoSize,logoSlider,preview,status,size,px,png,svg});
+        appearance.Click+=delegate{ToggleAppearance();};
+        hint.SetToolTip(appearance,"Цвет, форма, прозрачность и логотип");
         hint.SetToolTip(input,"Текст или ссылка для QR-кода");
         hint.SetToolTip(fg,"Цвет модулей QR-кода");hint.SetToolTip(bg,"Цвет фона");
         hint.SetToolTip(trans,"Включить или отключить прозрачный фон");
@@ -557,7 +561,23 @@ public sealed class QrPane : Panel
         loading=false;ApplyStyle(BackColor,ForeColor,Font);Generate();
     }
     int H{get{return Math.Max(26,TextRenderer.MeasureText("M",Font).Height+8);}}
-    public Size MinimumLeafSize{get{return new Size(Math.Max(310,(TextRenderer.MeasureText("Прозрачный",Font).Width+30)*2+42),Math.Max(480,H*11+155));}}
+    public Size MinimumLeafSize{get{
+        int options=appearanceExpanded?4+(String.IsNullOrEmpty(data.QrLogo)?0:1):0;
+        int height=33+4+(H+5)+(2*H+9)+(H+5)+options*(H+5)+100+2*H+11;
+        return new Size(Math.Max(310,(TextRenderer.MeasureText("Прозрачный",Font).Width+30)*2+42),Math.Max(360,height));
+    }}
+    void UpdateMinimum(){Form owner=FindForm();if(owner!=null&&owner.MinimumSize!=MinimumLeafSize)owner.MinimumSize=MinimumLeafSize;}
+    void ToggleAppearance()
+    {
+        Form owner=FindForm();if(!appearanceExpanded&&owner!=null)beforeExpandHeight=owner.Height;
+        appearanceExpanded=!appearanceExpanded;RefreshStyle();UpdateMinimum();Arrange();
+        if(owner!=null)
+        {
+            if(appearanceExpanded)autoExpandHeight=owner.Height>beforeExpandHeight?owner.Height:0;
+            else if(autoExpandHeight>0&&owner.Height==autoExpandHeight)owner.Height=Math.Max(owner.MinimumSize.Height,beforeExpandHeight);
+        }
+        if(!appearanceExpanded)autoExpandHeight=0;
+    }
     public void FocusInput(){if(data.QrVCard)editCard.Focus();else{input.Focus();input.SelectionStart=input.TextLength;}}
     static Color Mix(Color a,Color b){return Color.FromArgb((a.R*4+b.R)/5,(a.G*4+b.G)/5,(a.B*4+b.B)/5);}
     public void ApplyStyle(Color background,Color foreground,Font font)
@@ -576,7 +596,10 @@ public sealed class QrPane : Panel
         contactInfo.Text=String.IsNullOrWhiteSpace(contact.DisplayName)?"Контакт не заполнен":contact.DisplayName+
             (String.IsNullOrWhiteSpace(contact.Phone)?"":"\r\n"+contact.Phone);
         logoSize.Text="Лого "+data.QrLogoPercent+"%";
-        logoSize.Visible=logoSlider.Visible=!String.IsNullOrEmpty(data.QrLogo);
+        appearance.GlyphId=appearanceExpanded?"collapse-block":"expand-block";
+        appearance.AccessibleName=appearanceExpanded?"Свернуть оформление":"Раскрыть оформление";appearance.Invalidate();
+        foreach(Control option in new Control[]{square,round,blocks,dots,fg,bg,trans,logo})option.Visible=appearanceExpanded;
+        logoSize.Visible=logoSlider.Visible=appearanceExpanded&&!String.IsNullOrEmpty(data.QrLogo);
         square.BackColor=data.QrRound?paper:Mix(paper,ink);round.BackColor=data.QrRound?Mix(paper,ink):paper;
         bool dotMode=data.QrDotMode==1||(data.QrDotMode<0&&data.QrRound);
         blocks.BackColor=dotMode?paper:Mix(paper,ink);dots.BackColor=dotMode?Mix(paper,ink):paper;
@@ -604,30 +627,50 @@ public sealed class QrPane : Panel
         int editWidth=Math.Min(field.Width/2,Math.Max(86,TextRenderer.MeasureText(editCard.Text,Font).Width+15));
         contactInfo.Bounds=new Rectangle(7,3,Math.Max(1,field.Width-editWidth-15),field.Height-6);
         editCard.Bounds=new Rectangle(field.Width-editWidth-5,(field.Height-h)/2,editWidth,h);
-        y=field.Bottom+gap;square.Bounds=new Rectangle(x,y,a,h);round.Bounds=new Rectangle(x+a+gap,y,w-a-gap,h);
-        y+=h+gap;blocks.Bounds=new Rectangle(x,y,a,h);dots.Bounds=new Rectangle(x+a+gap,y,w-a-gap,h);
-        y+=h+gap;fg.Bounds=new Rectangle(x,y,a,h);bg.Bounds=new Rectangle(x+a+gap,y,w-a-gap,h);
-        y+=h+gap;trans.Bounds=new Rectangle(x,y,a,h);logo.Bounds=new Rectangle(x+a+gap,y,w-a-gap,h);
-        if(!String.IsNullOrEmpty(data.QrLogo))
+        y=field.Bottom+gap;appearance.Bounds=new Rectangle(x,y,w,h);y+=h+gap;
+        if(appearanceExpanded)
         {
-            y+=h+gap;int lw=Math.Max(83,TextRenderer.MeasureText("Лого 25%",Font).Width+4);
-            logoSize.Bounds=new Rectangle(x,y,lw,h);logoSlider.Bounds=new Rectangle(x+lw+5,y,Math.Max(20,w-lw-5),h);
+            square.Bounds=new Rectangle(x,y,a,h);round.Bounds=new Rectangle(x+a+gap,y,w-a-gap,h);
+            y+=h+gap;blocks.Bounds=new Rectangle(x,y,a,h);dots.Bounds=new Rectangle(x+a+gap,y,w-a-gap,h);
+            y+=h+gap;fg.Bounds=new Rectangle(x,y,a,h);bg.Bounds=new Rectangle(x+a+gap,y,w-a-gap,h);
+            y+=h+gap;trans.Bounds=new Rectangle(x,y,a,h);logo.Bounds=new Rectangle(x+a+gap,y,w-a-gap,h);y+=h+gap;
+            if(!String.IsNullOrEmpty(data.QrLogo))
+            {
+                int lw=Math.Max(83,TextRenderer.MeasureText("Лого 25%",Font).Width+4);
+                logoSize.Bounds=new Rectangle(x,y,lw,h);logoSlider.Bounds=new Rectangle(x+lw+5,y,Math.Max(20,w-lw-5),h);y+=h+gap;
+            }
         }
         int bottom=ClientSize.Height-4;
-        int exportY=Math.Max(y+h+gap+h+60,bottom-h);
+        int exportY=Math.Max(y+h+103,bottom-h);
         int sizeWidth=Math.Max(45,TextRenderer.MeasureText("8192",Font).Width+6),pxWidth=TextRenderer.MeasureText("px",Font).Width+3;
         size.Bounds=new Rectangle(x,exportY+(h-size.PreferredHeight)/2,sizeWidth,size.PreferredHeight);px.Bounds=new Rectangle(size.Right+2,exportY,pxWidth,h);
         int bx=px.Right+gap,remaining=Math.Max(2,x+w-bx),bw=(remaining-gap)/2;
         png.Bounds=new Rectangle(bx,exportY,Math.Max(1,bw),h);svg.Bounds=new Rectangle(bx+bw+gap,exportY,Math.Max(1,remaining-bw-gap),h);
         status.Bounds=new Rectangle(x,exportY-h-3,w,h);
-        int top=y+h+gap;preview.Bounds=new Rectangle(x,top,w,Math.Max(1,status.Top-top-3));
+        int top=y;preview.Bounds=new Rectangle(x,top,w,Math.Max(1,status.Top-top-3));
         }
         finally{field.ResumeLayout(false);ResumeLayout(false);Invalidate(true);}
+    }
+    internal static bool VerifyCompactLayout()
+    {
+        using(QrPane p=new QrPane(new SheetData(),delegate{}))
+        {
+            foreach(float size in new[]{10f,12f,16f,20f})using(Font f=new Font("Segoe UI",size))
+            {
+                p.ApplyStyle(Color.Beige,Color.Black,f);
+                p.Size=new Size(p.MinimumLeafSize.Width-18,p.MinimumLeafSize.Height-33);
+                if(p.appearanceExpanded||p.square.Visible||p.logo.Visible||p.status.Top<=p.preview.Top||p.png.Bottom>p.Height)return false;
+                p.ToggleAppearance();p.Size=new Size(p.MinimumLeafSize.Width-18,p.MinimumLeafSize.Height-33);
+                if(!p.appearanceExpanded||!p.square.Visible||!p.logo.Visible||p.logo.Bottom>p.preview.Top||p.png.Bottom>p.Height)return false;
+                p.ToggleAppearance();if(p.appearanceExpanded||p.square.Visible)return false;
+            }
+            return true;
+        }
     }
     public void ToggleWideMargin(){data.QrWideMargin=!data.QrWideMargin;Changed();}
     void Changed()
     {
-        if(loading)return;changed();RefreshStyle();Arrange();
+        if(loading)return;changed();RefreshStyle();UpdateMinimum();Arrange();
         timer.Stop();timer.Start();valid=false;status.Text="";png.Enabled=svg.Enabled=false;
     }
     void EditContact()
@@ -732,3 +775,4 @@ public sealed class QrPane : Panel
     }
 
 }
+

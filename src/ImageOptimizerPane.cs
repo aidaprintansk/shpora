@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
@@ -347,10 +347,13 @@ sealed class ImageCompressionSlider : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         Graphics g=e.Graphics;g.Clear(BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;int r=Radius,y=Height/2,x=r+(int)Math.Round((Width-2*r)*Value/100.0);
-        using(Pen p=new Pen(ForeColor,2.4f)){p.StartCap=p.EndCap=LineCap.Round;g.DrawLine(p,r,y,Width-r,y);}
-        using(Brush b=new SolidBrush(ThumbColor(Value)))g.FillEllipse(b,x-r,y-r,2*r,2*r);
-        using(Pen p=new Pen(Color.FromArgb(30,30,30),1.8f))g.DrawEllipse(p,x-r,y-r,2*r,2*r);
-        using(Font f=new Font(Font.FontFamily,Math.Min(Font.Size,10.5f),FontStyle.Bold))ImageUi.DrawText(g,Value.ToString(),f,new Rectangle(x-r,y-r,2*r,2*r),Color.FromArgb(20,20,20),TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
+        using(Pen p=new Pen(ModernSheetMenu.Blend(BackColor,ForeColor,36),2f)){p.StartCap=p.EndCap=LineCap.Round;g.DrawLine(p,r,y,Width-r,y);}
+        using(Pen p=new Pen(ForeColor,2f)){p.StartCap=p.EndCap=LineCap.Round;if(x>r)g.DrawLine(p,r,y,x,y);}
+        Color thumb=ModernSheetMenu.Blend(BackColor,ForeColor,14);
+        using(Brush b=new SolidBrush(thumb))g.FillEllipse(b,x-r,y-r,2*r,2*r);
+        using(Pen p=new Pen(ForeColor,1.3f))g.DrawEllipse(p,x-r,y-r,2*r,2*r);
+        using(Font f=new Font(Font.FontFamily,Math.Min(Font.Size,10.5f),FontStyle.Regular))ImageUi.DrawText(g,Value.ToString(),f,new Rectangle(x-r,y-r,2*r,2*r),ForeColor,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
+        if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,ClientRectangle);
     }
 }
 sealed class ImageFileCard : Control
@@ -411,9 +414,12 @@ sealed class ImageFileCard : Control
         Color surface=ImageUi.Mix(BackColor,ForeColor,.16);
         using(GraphicsPath p=PickerRoundButton.Shape(new Rectangle(1,1,Width-2,Height-2),12))using(Brush b=new SolidBrush(surface))g.FillPath(b,p);
         if(Rows.Count==0){
-            int d=Math.Max(28,Math.Min(70,Height-55)),x=Width/2,y=Math.Max(d/2+6,(Height-25)/2);
-            ShporaDesign.Draw(g,"add",new RectangleF(x-d/2f,y-d/2f,d,d),Busy?ImageUi.Mix(surface,ForeColor,.35):ForeColor);
-            ImageUi.DrawText(g,"Перетащите изображения\nили нажмите для загрузки",Font,new Rectangle(8,y+d/2+3,Width-16,Math.Max(Font.Height*2+2,Height-y-d/2-7)),ForeColor,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.WordBreak);return;
+            const string caption="Перетащите изображения\nили нажмите для загрузки";
+            var flags=TextFormatFlags.HorizontalCenter|TextFormatFlags.WordBreak;
+            int tw=Math.Max(1,Width-16),th=TextRenderer.MeasureText(caption,Font,new Size(tw,10000),flags).Height;
+            int d=Math.Max(20,Math.Min(34,Height-th-14)),top=Math.Max(3,(Height-d-5-th)/2);
+            ShporaDesign.Draw(g,"add",new RectangleF((Width-d)/2f,top,d,d),Busy?ImageUi.Mix(surface,ForeColor,.35):ForeColor);
+            ImageUi.DrawText(g,caption,Font,new Rectangle(8,top+d+5,tw,Math.Max(1,Height-top-d-8)),ForeColor,flags);return;
         }
         ImageUi.DrawText(g,"Файлов: "+Rows.Count,Font,new Rectangle(11,2,Math.Max(1,HeaderRemoveX-15),26),ForeColor,TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis);
         if(!Busy&&hover>=0)
@@ -500,36 +506,62 @@ public sealed class ImageOptimizerPane : Panel
     readonly ImageCompressionSlider compression=new ImageCompressionSlider();
     readonly ImageOption[] formats=new ImageOption[5];
     readonly ImageOption start=new ImageOption();
+    readonly PickerRoundButton saveOptions=new PickerRoundButton(false){GlyphId="expand-block",TextAlign=ContentAlignment.MiddleLeft,AccessibleName="Настройки сохранения"};
     readonly PickerRoundButton browse=new PickerRoundButton(false){GlyphId="folder",AccessibleName="Выбрать папку"};
     readonly ImageTick strip=new ImageTick(), same=new ImageTick(), overwrite=new ImageTick();
     readonly Label title=new Label(), status=new Label();
     readonly Panel pathFrame=new Panel();
     readonly TextBox path=new TextBox();
     readonly ToolTip hint=new ToolTip();
-    bool busy, loading;
+    bool busy, loading, savingExpanded;
+    int beforeExpandHeight,autoExpandHeight;
     readonly System.Windows.Forms.Timer measureTimer=new System.Windows.Forms.Timer();
     BackgroundWorker measureWorker;
     int measureGeneration;
     string measureKey="";
     int row {get{return Math.Max(28,Font.Height+11);}}
     int gap {get{return Math.Max(6,Font.Height/2);}}
-    public Size MinimumLeafSize {get{return new Size(Math.Max(370,TextRenderer.MeasureText("Исходный формат",Font).Width+4*TextRenderer.MeasureText("WebP",Font).Width+85),Math.Max(460,9*row+7*gap+155));}}
+    int CardMinimumHeight{get{return Math.Max(92,2*Font.Height+56);}}
+    int FormatMin(int index){return TextRenderer.MeasureText(formats[index].Text,Font).Width+10;}
+    int TailHeight(bool custom){int h=row,g=gap;return h-4+Math.Max(30,h)+g+3*(h+g)+(savingExpanded?2*(h-3)+(custom?h+g:0):0)+h+4+g+h;}
+    public Size MinimumLeafSize {get{
+        int width=24+18+4*gap;for(int i=0;i<5;i++)width+=FormatMin(i);
+        return new Size(Math.Max(360,width),Math.Max(360,33+24+CardMinimumHeight+gap+TailHeight(!same.Checked)));
+    }}
+    void UpdateMinimum(){Form owner=FindForm();if(owner!=null&&owner.MinimumSize!=MinimumLeafSize)owner.MinimumSize=MinimumLeafSize;}
+    void ToggleSaving(){
+        Form owner=FindForm();if(!savingExpanded&&owner!=null)beforeExpandHeight=owner.Height;
+        savingExpanded=!savingExpanded;RefreshSaving();UpdateMinimum();Arrange();
+        if(owner!=null){if(savingExpanded)autoExpandHeight=owner.Height>beforeExpandHeight?owner.Height:0;
+            else if(autoExpandHeight>0&&owner.Height==autoExpandHeight)owner.Height=Math.Max(owner.MinimumSize.Height,beforeExpandHeight);}
+        if(!savingExpanded)autoExpandHeight=0;
+    }
+    void RefreshSaving(){
+        saveOptions.GlyphId=savingExpanded?"collapse-block":"expand-block";
+        saveOptions.Text=overwrite.Checked?"Сохранение · перезапись (!)":same.Checked?"Сохранение · исходная папка":"Сохранение · другая папка";
+        saveOptions.AccessibleName=(savingExpanded?"Свернуть: ":"Раскрыть: ")+saveOptions.Text;
+        same.Visible=overwrite.Visible=savingExpanded;
+        pathFrame.Visible=browse.Visible=savingExpanded&&!same.Checked;
+        saveOptions.Invalidate();
+    }
     public ImageOptimizerPane(SheetData sheet,Action save)
     {
         data=sheet;this.save=save;
         SetStyle(ControlStyles.ResizeRedraw|ControlStyles.OptimizedDoubleBuffer|ControlStyles.AllPaintingInWmPaint,true);
         title.TextAlign=ContentAlignment.MiddleLeft;status.TextAlign=ContentAlignment.MiddleCenter;status.AutoEllipsis=true;
         start.Text="Сжать и сохранить";strip.Text="Удалить метаданные";same.Text="Сохранить в ту же директорию";overwrite.Text="С перезаписью исходника";
-        foreach(Control c in new Control[]{card,title,compression,strip,same,overwrite,start,status,pathFrame,browse})Controls.Add(c);
+        foreach(Control c in new Control[]{card,title,compression,strip,saveOptions,same,overwrite,start,status,pathFrame,browse})Controls.Add(c);
         path.BorderStyle=BorderStyle.None;path.AccessibleName="Путь к папке сохранения";pathFrame.Controls.Add(path);
         pathFrame.Paint+=delegate(object sender,PaintEventArgs e){if(pathFrame.Width<4||pathFrame.Height<4)return;e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;using(GraphicsPath p=PickerRoundButton.Shape(new Rectangle(1,1,pathFrame.Width-3,pathFrame.Height-3),6))using(Pen pen=new Pen(ForeColor,1))e.Graphics.DrawPath(pen,p);};
-        string[] labels={"Исходный формат","JPG","PNG","WebP","AVIF"};
+        string[] labels={"Исходный","JPG","PNG","WebP","AVIF"};
         loading=true;
         for(int i=0;i<5;i++){int index=i;formats[i]=new ImageOption{Text=labels[i]};formats[i].Click+=delegate{data.ImageFormat=index;SettingsChanged();};Controls.Add(formats[i]);}
+        hint.SetToolTip(formats[0],"Сохранить исходный формат");formats[0].AccessibleName="Исходный формат";
         data.ImageFormat=Math.Max(0,Math.Min(4,data.ImageFormat));
         compression.Value=data.ImageCompression<0?(data.ImageMode==0?0:Math.Max(1,100-data.ImageQuality)):Math.Max(0,Math.Min(100,data.ImageCompression));
         strip.Checked=data.ImageStrip;same.Checked=data.ImageSameFolder;overwrite.Checked=data.ImageOverwrite&&same.Checked;
-        path.Text=data.ImageDestination??"";loading=false;
+        path.Text=data.ImageDestination??"";savingExpanded=!same.Checked||overwrite.Checked;loading=false;
+        saveOptions.Click+=delegate{ToggleSaving();};hint.SetToolTip(saveOptions,"Папка и перезапись исходников");
         compression.ValueChanged+=delegate{SettingsChanged();};
         strip.CheckedChanged+=delegate{SettingsChanged();};same.CheckedChanged+=delegate{if(!same.Checked)overwrite.Checked=false;if(!same.Checked&&String.IsNullOrWhiteSpace(path.Text)&&files.Count>0)path.Text=Path.GetDirectoryName(files[0]);SettingsChanged();Arrange();};
         overwrite.CheckedChanged+=delegate{SettingsChanged();};path.TextChanged+=delegate{SettingsChanged();};
@@ -558,21 +590,22 @@ public sealed class ImageOptimizerPane : Panel
     {
         int pad=12,w=Math.Max(20,Width-2*pad),h=row,g=gap;
         bool custom=!same.Checked;
-        int tail=7*h+Math.Max(30,h)+5*g-10+(custom?h+g:0);
-        int cardH=Math.Max(92,Height-tail-2*pad);
+        int tail=TailHeight(custom);
+        int cardH=Math.Max(CardMinimumHeight,Height-tail-2*pad-g);
         int y=pad;card.Bounds=new Rectangle(pad,y,w,cardH);y+=cardH+g;
         title.Bounds=new Rectangle(pad,y,w,h-4);y+=h-4;
         compression.Bounds=new Rectangle(pad,y,w,Math.Max(30,h));y+=Math.Max(30,h)+g;
-        int first=Math.Min(w/2,Math.Max(w*35/100,TextRenderer.MeasureText(formats[0].Text,Font).Width+12)),remaining=w-first-4*g;
-        formats[0].Bounds=new Rectangle(pad,y,first,h);int x=pad+first+g;
-        for(int i=1;i<5;i++){int bw=(i==4?pad+w-x:Math.Max(10,remaining/4));formats[i].Bounds=new Rectangle(x,y,bw,h);x+=bw+g;}y+=h+g;
+        int needed=4*g;for(int i=0;i<5;i++)needed+=FormatMin(i);
+        int extra=Math.Max(0,w-needed),x=pad;
+        for(int i=0;i<5;i++){int bw=i==4?Math.Max(1,pad+w-x):FormatMin(i)+extra/5;formats[i].Bounds=new Rectangle(x,y,bw,h);x+=bw+g;}y+=h+g;
         strip.Bounds=new Rectangle(pad,y,w,h);y+=h+g;
-        int buttonWidth=Math.Min(w,Math.Max(160,TextRenderer.MeasureText(start.Text,Font).Width+30));
-        start.Bounds=new Rectangle(pad+(w-buttonWidth)/2,y,buttonWidth,h+4);y+=h+4+g;
-        same.Bounds=new Rectangle(pad,y,w,h-3);y+=h-3;
-        overwrite.Bounds=new Rectangle(pad,y,w,h-3);y+=h-3;
-        pathFrame.Visible=browse.Visible=custom;
-        if(custom){y+=g;pathFrame.Bounds=new Rectangle(pad,y,Math.Max(10,w-h-g),h);path.Bounds=new Rectangle(7,Math.Max(2,(h-path.PreferredHeight)/2),Math.Max(1,pathFrame.Width-14),path.PreferredHeight);browse.Bounds=new Rectangle(pad+w-h,y,h,h);y+=h;}
+        saveOptions.Bounds=new Rectangle(pad,y,w,h);y+=h+g;
+        if(savingExpanded){
+            same.Bounds=new Rectangle(pad,y,w,h-3);y+=h-3;
+            overwrite.Bounds=new Rectangle(pad,y,w,h-3);y+=h-3;
+            if(custom){y+=g;pathFrame.Bounds=new Rectangle(pad,y,Math.Max(10,w-h-g),h);path.Bounds=new Rectangle(7,Math.Max(2,(h-path.PreferredHeight)/2),Math.Max(1,pathFrame.Width-14),path.PreferredHeight);browse.Bounds=new Rectangle(pad+w-h,y,h,h);y+=h;}
+        }
+        start.Bounds=new Rectangle(pad,y,w,h+4);y+=h+4+g;
         status.Bounds=new Rectangle(pad,y,w,Math.Max(0,Math.Min(h,Height-y-2)));
     }
     void SettingsChanged()
@@ -583,7 +616,7 @@ public sealed class ImageOptimizerPane : Panel
         data.ImageStrip=strip.Checked;data.ImageSameFolder=same.Checked;data.ImageOverwrite=overwrite.Checked;data.ImageDestination=path.Text;
         string kind=compression.Value==0?"без потерь":compression.Value<=10?"минимальное":compression.Value<65?"среднее":compression.Value<85?"сильное":"экстремальное";
         title.Text="Степень сжатия · "+kind+(data.ImageMaxSide>0&&compression.Value!=0?" · ≤ "+data.ImageMaxSide+" px":"");
-        save();UpdateButtons();
+        RefreshSaving();UpdateMinimum();Arrange();save();UpdateButtons();
         string key=data.ImageMode+":"+data.ImageFormat+":"+data.ImageQuality+":"+(data.ImageMode==0?0:data.ImageMaxSide)+":"+data.ImageStrip;
         if(key!=measureKey){measureKey=key;ScheduleMeasure();}
     }
@@ -747,11 +780,24 @@ public sealed class ImageOptimizerPane : Panel
         using(Font f=new Font("Segoe UI",12)){
             p.ApplyStyle(Color.Beige,Color.Black,f);
             p.Size=new Size(p.MinimumLeafSize.Width-18,p.MinimumLeafSize.Height-33);
+            if(p.savingExpanded||p.same.Visible||p.overwrite.Visible||p.saveOptions.Bottom>p.start.Top)return false;
+            for(int i=0;i<5;i++)if(p.formats[i].Width<p.FormatMin(i))return false;
+            p.ToggleSaving();
             foreach(bool source in new bool[]{true,false}){
-                p.same.Checked=source;p.data.ImageFormat=3;p.SettingsChanged();p.Arrange();
+                p.same.Checked=source;p.data.ImageFormat=3;p.SettingsChanged();p.Size=new Size(p.MinimumLeafSize.Width-18,p.MinimumLeafSize.Height-33);p.Arrange();
                 if(p.overwrite.Enabled!=source)return false;
                 foreach(Control c in new Control[]{p.card,p.compression,p.formats[4],p.start,p.same,p.overwrite,p.status})if(c.Right>p.Width||c.Bottom>p.Height||c.Top<0)return false;
                 if(!source&&(p.pathFrame.Bottom>p.Height||p.browse.Right>p.Width))return false;
+                for(int i=0;i<5;i++)if(p.formats[i].Width<p.FormatMin(i))return false;
+            }
+            p.ToggleSaving();if(p.savingExpanded||p.pathFrame.Visible||p.same.Visible)return false;
+            foreach(float fontSize in new[]{10f,16f,20f})using(Font sampleFont=new Font("Segoe UI",fontSize)){
+                p.ApplyStyle(Color.Beige,Color.Black,sampleFont);p.Size=new Size(p.MinimumLeafSize.Width-18,p.MinimumLeafSize.Height-33);
+                for(int i=0;i<5;i++)if(p.formats[i].Width<p.FormatMin(i))return false;
+                if(p.start.Bottom>p.Height||p.saveOptions.Bottom>p.start.Top)return false;
+                p.ToggleSaving();p.Size=new Size(p.MinimumLeafSize.Width-18,p.MinimumLeafSize.Height-33);
+                if(p.pathFrame.Bottom>p.start.Top||p.start.Bottom>p.Height)return false;
+                p.ToggleSaving();p.ApplyStyle(Color.Beige,Color.Black,f);
             }
             string first=Path.GetTempFileName(),second=Path.GetTempFileName();
             try{
@@ -778,3 +824,4 @@ public sealed class ImageOptimizerPane : Panel
         using(Form dialog=ShporaTextDialog.Create("Лицензии оптимизатора",text.ToString(),BackColor,ForeColor))dialog.ShowDialog(FindForm());
     }
 }
+

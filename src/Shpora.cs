@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Globalization;
@@ -367,13 +367,13 @@ public class SheetManager : ApplicationContext
             if(palette!=null){d.Paper=palette.Paper.ToArgb();d.Ink=palette.Ink.ToArgb();}
         }
         if (press) { d.W = 444; d.H = 608; d.RoundedCorners = true; }
-        if(image){d.W=430;d.H=495;d.RoundedCorners=true;}
+        if(image){d.W=430;d.H=420;d.RoundedCorners=true;}
         if (doom && parent != null && parent.IsDoom) { d.DoomExecutable = parent.DoomExecutable; d.DoomWad = parent.DoomWad; }
         if (calculator) { d.W = Math.Max(240, d.W); d.H = Math.Max(285, d.H); }
-        if (picker) { d.W = Math.Max(265, d.W); d.H = Math.Max(200, d.H); }
-        if (qr) { d.W = Math.Max(360, d.W); d.H = Math.Max(510, d.H); }
+        if (picker) { d.W = Math.Max(265, d.W); d.H = parent!=null&&parent.IsPicker?Math.Max(150,d.H):150; }
+        if (qr) { d.W = Math.Max(360, d.W); d.H = parent!=null&&parent.IsQr?Math.Max(420,d.H):420; }
         if (checklist) { d.W = Math.Max(300, d.W); d.H = Math.Max(250, d.H); }
-        if (doom) { d.W = Math.Max(480, d.W); d.H = Math.Max(380, d.H); }
+        if (doom) { d.W = parent!=null&&parent.IsDoom?Math.Max(320,d.W):320; d.H=parent!=null&&parent.IsDoom?Math.Max(145,d.H):145; }
         Data.Add(d); Open(d); Save();
     }
     public void Open(SheetData d)
@@ -503,7 +503,7 @@ public class Sheet : Form
         StartPosition = FormStartPosition.Manual;
         TopMost = true;
         ShowInTaskbar = true;
-        MinimumSize = d.IsPress ? new Size(376,520) : d.IsImageOptimizer ? new Size(365,400) : d.IsQr ? new Size(310, 420) : d.IsChecklist ? new Size(240, 190) : d.IsDoom ? new Size(280, 210) : (d.IsPicker ? new Size(160, 82) : (d.IsCalculator ? new Size(210, 250) : new Size(130, 85)));
+        MinimumSize = d.IsPress ? new Size(376,520) : d.IsImageOptimizer ? new Size(365,400) : d.IsQr ? new Size(310, 360) : d.IsChecklist ? new Size(240, 190) : d.IsDoom ? new Size(280, 140) : (d.IsPicker ? new Size(160, 82) : (d.IsCalculator ? new Size(210, 250) : new Size(130, 85)));
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Bounds = new Rectangle(d.X, d.Y, Math.Max(MinimumSize.Width, d.W), Math.Max(MinimumSize.Height, d.H));
         bool visible = false;
@@ -905,7 +905,7 @@ class PickerRoundButton : Button
     readonly bool outline;
     bool hovered,pressed;
     internal string GlyphId;
-    internal bool GlyphTrailing,Swatch,Selected;
+    internal bool GlyphTrailing,Swatch,Selected,Quiet;
     public PickerRoundButton(bool outline)
     {
         this.outline=outline;
@@ -929,7 +929,7 @@ class PickerRoundButton : Button
     protected override void OnPaint(PaintEventArgs e)
     {
         Graphics g=e.Graphics;g.Clear(Parent==null?BackColor:Parent.BackColor);
-        if(Width<3||Height<3)return;
+        if(Width<3||Height<3||Quiet)return;
         g.SmoothingMode=SmoothingMode.AntiAlias;float dpi=ShporaDesign.Dpi(g);
         Color fg=Enabled?ForeColor:ModernSheetMenu.Blend(BackColor,ForeColor,40);
         bool active=Enabled&&(hovered||pressed||(Focused&&ShowFocusCues));
@@ -971,7 +971,7 @@ public sealed class PickerPane : Panel
     readonly PickerRoundButton swatch = new PickerRoundButton(false){Swatch=true};
     readonly PickerRoundButton hex = new PickerRoundButton(false){GlyphId="copy",GlyphTrailing=true},
         rgb = new PickerRoundButton(false){GlyphId="copy",GlyphTrailing=true}, cmyk = new PickerRoundButton(false){GlyphId="copy",GlyphTrailing=true};
-    readonly Button clear = new PickerRoundButton(true);
+    readonly PickerRoundButton clear = new PickerRoundButton(false){GlyphId="delete"};
     readonly List<Button> samples = new List<Button>();
     readonly ToolTip hint = new ToolTip();
 
@@ -988,7 +988,6 @@ public sealed class PickerPane : Panel
         {
             data.PickerHistory.Clear(); RefreshColor(); this.save();
         });
-        clear.Text = "Очистить";
         swatch.Text = "";
         swatch.FlatAppearance.BorderSize = 1;
         for (int i = 0; i < 20; i++)
@@ -1059,12 +1058,11 @@ public sealed class PickerPane : Panel
             int row = RowHeight, chip = row + 2, side = 3 * row;
             int text = Math.Max(TextRenderer.MeasureText(hex.Text,hex.Font).Width,
                 Math.Max(TextRenderer.MeasureText(rgb.Text,rgb.Font).Width,TextRenderer.MeasureText(cmyk.Text,cmyk.Font).Width));
-            int clearWidth = Math.Max(side+20,TextRenderer.MeasureText("Очистить",clear.Font).Width+26);
-            int minWidth = Math.Max(180,Math.Max(side+12+text+49,clearWidth+24));
-            int contentWidth = Math.Max(minWidth-18,ClientSize.Width);
+            int minWidth = Math.Max(180,side+12+text+49);
+            int contentWidth = Math.Max(minWidth-18,ClientSize.Width)-row-5;
             int rows=HistoryRows(data.PickerHistory.Count,contentWidth,chip);
-            int historyHeight=rows==0?0:9+rows*chip+(rows-1)*2;
-            return new Size(minWidth,4*row+17+historyHeight+39);
+            int historyHeight=rows==0?0:10+rows*chip+(rows-1)*2;
+            return new Size(minWidth,3*row+4+historyHeight+33);
         }
     }
 
@@ -1077,11 +1075,10 @@ public sealed class PickerPane : Panel
         hex.Bounds = new Rectangle(x, 1, w, row);
         rgb.Bounds = new Rectangle(x, row+1, w, row);
         cmyk.Bounds = new Rectangle(x, row*2+1, w, row);
-        int clearY=side+11;
-        int clearWidth=Math.Max(side+20,TextRenderer.MeasureText("Очистить",clear.Font).Width+26);
-        clear.Bounds=new Rectangle(2,clearY,clearWidth,row+6);
-        int chip=row+2, gap=2, start=clear.Bottom+9;
-        int columns=HistoryColumns(ClientSize.Width,chip);
+        int start=side+11;
+        clear.Bounds=new Rectangle(Math.Max(2,ClientSize.Width-row-2),start,row,row+2);
+        int chip=row+2, gap=2;
+        int columns=HistoryColumns(ClientSize.Width-row-5,chip);
         for(int i=0;i<samples.Count;i++)
             samples[i].Bounds=new Rectangle(2+i%columns*(chip+gap),start+i/columns*(chip+gap),chip,chip);
         Form owner=FindForm();
@@ -1125,6 +1122,7 @@ public sealed class PickerPane : Panel
             samples[i].Invalidate();
             hint.SetToolTip(samples[i], exists ? HexCode(c) : "Нет пробы");
         }
+        clear.Visible=clear.Enabled=data.PickerHistory.Count>0;
         Arrange(); Invalidate();
     }
 }
@@ -1495,6 +1493,20 @@ public sealed class ChecklistPane : Panel
     {
         for(int i=0;i<rows.Count;i++)rows[i].SetActions(i>0,i<rows.Count-1);
     }
+    void RefreshRowActionsSoon(bool preferFocus)
+    {
+        if(!IsHandleCreated||IsDisposed||Disposing)return;
+        try{BeginInvoke((MethodInvoker)delegate{
+            if(IsDisposed||Disposing)return;
+            Row current=null;
+            if(preferFocus)foreach(Row row in rows)if(row.ContainsFocus){current=row;break;}
+            if(current==null&&list.ClientRectangle.Contains(list.PointToClient(Cursor.Position)))
+                foreach(Row row in rows)if(row.Visible&&row.ClientRectangle.Contains(row.PointToClient(Cursor.Position))){current=row;break;}
+            if(current==null)foreach(Row row in rows)if(row.ContainsFocus){current=row;break;}
+            foreach(Row row in rows)row.SetActionVisibility(row==current);
+        });}
+        catch(InvalidOperationException){}
+    }
     public void FocusInput()
     {
         if(rows.Count>0)rows[0].FocusText();
@@ -1539,7 +1551,7 @@ public sealed class ChecklistPane : Panel
                pane.list.Bottom>pane.ClientSize.Height||pane.list.Top<=pane.count.Bottom||
                pane.title.Right>pane.count.Left||pane.count.Right>pane.add.Left||pane.add.GlyphId!="add")return false;
             if(!pane.CopyContent().Contains("☑ Макет")||!pane.CopyContent().Contains("☐ Печать"))return false;
-            if(pane.rows[0].CanMoveUp||!pane.rows[0].CanMoveDown||pane.rows[1].CanMoveDown)return false;
+            if(pane.rows[0].CanMoveUp||!pane.rows[0].CanMoveDown||pane.rows[1].CanMoveDown||!pane.rows[0].ActionsQuiet||!pane.rows[1].ActionsQuiet)return false;
         }
         using(ChecklistPane empty=new ChecklistPane(new SheetData(),delegate{},delegate{}))
         {
@@ -1584,8 +1596,18 @@ public sealed class ChecklistPane : Panel
                 if(e.KeyCode==Keys.Enter&&!e.Shift){e.SuppressKeyPress=true;owner.AddTask(owner.data.ChecklistTasks.IndexOf(task)+1);}
                 else if(e.Alt&&(e.KeyCode==Keys.Up||e.KeyCode==Keys.Down)){e.SuppressKeyPress=true;owner.MoveTask(task,e.KeyCode==Keys.Up?-1:1);}
             };
-            ApplyStyle();
+            foreach(Control c in new Control[]{this,mark,input,remove,up,down})
+            {
+                c.MouseEnter+=delegate{owner.RefreshRowActionsSoon(false);};c.MouseLeave+=delegate{owner.RefreshRowActionsSoon(false);};
+                c.GotFocus+=delegate{owner.RefreshRowActionsSoon(true);};c.LostFocus+=delegate{owner.RefreshRowActionsSoon(true);};
+            }
+            ApplyStyle();SetActionVisibility(false);
         }
+        internal void SetActionVisibility(bool active)
+        {
+            foreach(ChecklistAction button in new[]{remove,up,down}){button.Quiet=!active;button.Invalidate();}
+        }
+        internal bool ActionsQuiet{get{return remove.Quiet&&up.Quiet&&down.Quiet;}}
         public bool CanMoveUp { get { return up.Enabled; } }
         public bool CanMoveDown { get { return down.Enabled; } }
         public void SetActions(bool canUp,bool canDown){up.Enabled=canUp;down.Enabled=canDown;}
@@ -1629,6 +1651,7 @@ public sealed class DoomPane : Panel
     Process game;
     IntPtr gameWindow=IntPtr.Zero;
     int originalStyle, originalExStyle, polls;
+    Size idleSize, autoGameSize;
     bool preparing, configuring, attached;
 
     const int GWL_STYLE=-16,GWL_EXSTYLE=-20;
@@ -1680,7 +1703,7 @@ public sealed class DoomPane : Panel
     public Size MinimumLeafSize
     {
         get{return new Size(Math.Max(300,TextRenderer.MeasureText("Встроенная игра",Font).Width+50),
-            configuring?H*10+80:Math.Max(240,H*4+65));}
+            configuring?H*10+80:game!=null?Math.Max(240,H*4+65):Math.Max(140,H*3+64));}
     }
 
     void RefreshUi()
@@ -1831,7 +1854,12 @@ public sealed class DoomPane : Panel
             game=Process.Start(info);
             if(game==null)throw new IOException("Движок не запущен.");
             configuring=false;polls=0;attached=false;gameWindow=IntPtr.Zero;
-            status.Text="Подключаем игровое окно…";RefreshUi();poll.Start();
+            status.Text="Подключаем игровое окно…";
+            Form owner=FindForm();idleSize=owner==null?Size.Empty:owner.Size;autoGameSize=Size.Empty;
+            RefreshUi();
+            if(owner!=null&&(idleSize.Width<480||idleSize.Height<380))
+            {owner.Size=new Size(Math.Max(480,owner.Width),Math.Max(380,owner.Height));autoGameSize=owner.Size;}
+            poll.Start();
         }
         catch(Exception ex){status.Text="Ошибка запуска";MessageBox.Show(FindForm(),ex.Message,"DOOM");}
     }
@@ -1843,7 +1871,7 @@ public sealed class DoomPane : Panel
         if(done)
         {
             poll.Stop();game.Dispose();game=null;gameWindow=IntPtr.Zero;attached=false;
-            status.Text="Игра завершена";RefreshUi();return;
+            status.Text="Игра завершена";RefreshUi();RestoreIdleSize();return;
         }
         if(attached)
         {
@@ -1876,9 +1904,14 @@ public sealed class DoomPane : Panel
     }
     void FailEmbedding()
     {
-        BeforeSheetClose();poll.Stop();RefreshUi();
+        BeforeSheetClose();poll.Stop();RefreshUi();RestoreIdleSize();
         status.Text="Не удалось встроить игру";
         MessageBox.Show(FindForm(),"Не удалось открыть игру внутри листка. Игра остановлена, чтобы не открывать отдельное окно.","DOOM");
+    }
+    void RestoreIdleSize()
+    {
+        Form owner=FindForm();if(owner!=null&&!autoGameSize.IsEmpty&&owner.Size==autoGameSize)owner.Size=idleSize;
+        idleSize=autoGameSize=Size.Empty;
     }
     void FitGame()
     {
@@ -2763,6 +2796,7 @@ static class Program
         if (!QrDesign.SelfTest()) return 17;
         if (!ImageOptimizerEngine.SelfTest()) return 18;
         if (!ImageOptimizerPane.VerifyLayout()) return 19;
+        if (!QrPane.VerifyCompactLayout()) return 23;
         source.Add(new SheetData { IsImageOptimizer=true, ImageMode=2, ImageFormat=3,ImageQuality=74,ImageMaxSide=1800,ImageStrip=true, ImageCompression=26, ImageSameFolder=false, ImageOverwrite=true, ImageDestination=@"fixtures\images" });
         if (!PressPane.SelfTest()) return 20;
         source.Add(new SheetData { IsPress = true, PressValues = "320|450|90|50|5|2,5" });
@@ -2823,3 +2857,4 @@ static class Program
         }
     }
 }
+

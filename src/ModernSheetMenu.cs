@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Globalization;
@@ -31,7 +31,7 @@ internal sealed class ModernSheetMenu : Form
         using(Graphics g=sheet.CreateGraphics()) dpiScale=Math.Max(.75f,Math.Min(3f,g.DpiX/96f));
         work=Screen.FromControl(origin).WorkingArea;
         width=Math.Max(120,Math.Min(Px(324),work.Width-Px(8)));
-        pad=Px(12);gap=Px(7);
+        pad=Px(12);gap=Px(5);
         FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;
         ShowInTaskbar=false;TopMost=sheet.TopMost;AutoScaleMode=AutoScaleMode.None;
         DoubleBuffered=true;KeyPreview=true;Font=textFont;
@@ -161,7 +161,7 @@ internal sealed class ModernSheetMenu : Form
     {
         var b=Button(title,null,icon,swatch,border,left,action);b.Enabled=enabled;
         b.ReserveIconSpace=PageName=="main"&&left;
-        int height=ShporaDesign.Palette(icon)!=null||!swatch.IsEmpty?43:38;
+        int height=ShporaDesign.Palette(icon)!=null||!swatch.IsEmpty?40:34;
         Add(b,pad,y,available,Px(height));y+=Px(height)+gap;
     }
     internal void Pair(string a,Action aAction,string b,Action bAction)
@@ -293,10 +293,10 @@ internal sealed class MenuTile : Button
         Color fg=Enabled?ink:outline;
         using(GraphicsPath path=ModernSheetMenu.Round(new Rectangle(0,0,Width-1,Height-1),Px(8)))
         {
-            if(Enabled&&(over||down||Focused))
+            if(Enabled&&(over||down||(Focused&&ShowFocusCues)))
             {using(var brush=new SolidBrush(hover))g.FillPath(brush,path);}
-            if(border||Focused)
-            {using(var pen=new Pen(Focused?fg:outline,Focused?Math.Max(1,scale):1))g.DrawPath(pen,path);}
+            if(border||(Focused&&ShowFocusCues))
+            {using(var pen=new Pen(Focused&&ShowFocusCues?fg:outline,1))g.DrawPath(pen,path);}
         }
         int start=Px(10);
         if(icon!=null)
@@ -370,7 +370,7 @@ internal sealed class NavigationButton : Button
         g.SmoothingMode=SmoothingMode.AntiAlias;
         float nominal=fixedScale>0f?fixedScale:Math.Max(.75f,Math.Min(3f,g.DpiX/96f));
         float s=Math.Max(.45f,Math.Min(nominal,Math.Min(Width,Height)/15f));
-        if(Enabled&&(hovered||pressed||(TabStop&&Focused)))
+        if(Enabled&&(hovered||pressed||(TabStop&&Focused&&ShowFocusCues)))
         {
             using(Brush shade=new SolidBrush(ModernSheetMenu.Blend(BackColor,ForeColor,pressed?15:9)))
             using(GraphicsPath path=ModernSheetMenu.Round(new Rectangle(1,1,Width-2,Height-2),Math.Max(2,(int)Math.Round(6*s))))
@@ -505,3 +505,4 @@ internal static class ShporaTextDialog
         return dialog;
     }
 }
+
