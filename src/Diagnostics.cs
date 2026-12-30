@@ -305,6 +305,15 @@ internal static class UiRegression
                         CheckDialogChrome(contact,note,Path.Combine(screenshots,"09-navigation-contact.png"));
                     using(FontChoiceDialog fontDialog=new FontChoiceDialog(note.Font,note.BackColor,note.MenuInk))
                         CheckDialogChrome(fontDialog,note,Path.Combine(screenshots,"14-font-family.png"));
+                    string colorStore=Path.Combine(root,"custom-colors.txt");
+                    if(!ShporaColorDialog.VerifyLayout(colorStore))throw new IOException("Color dialog layout or persistence");
+                    foreach(string id in new[]{"palettes","qr","note"})
+                    {
+                        var style=ShporaDesign.Palette(id);
+                        using(var colorDialog=new ShporaColorDialog(Color.FromArgb(188,206,127),style.Paper,style.Ink,id=="palettes"?"Базовый цвет":id=="qr"?"Цвет QR":"Цвет листка",colorStore))
+                            CheckDialogChrome(colorDialog,note,Path.Combine(screenshots,"16-color-dialog-"+id+".png"));
+                    }
+                    ShporaLog.Write("ui-test.color-dialog.pass");
                     using(Form license=ShporaTextDialog.Create("Лицензии","Тестовый текст",note.BackColor,note.MenuInk))
                         CheckDialogChrome(license,note,Path.Combine(screenshots,"15-license.png"));
                     using(Form sizeDialog=new Form{Text="Максимальная сторона",ClientSize=new Size(310,112),BackColor=dark.BackColor,ForeColor=dark.MenuInk})
@@ -396,7 +405,7 @@ internal static class UiRegression
            !log.Contains("update.manual.check.failed") || !log.Contains("ui-test.update.startup.pass") || !log.Contains("ui-test.update.manual.pass") ||
            !log.Contains("save.ok") || log.Contains("sheet.open kind=press") ||
            !log.Contains("ui-test.idle ticks=22 press.visible=False") || !log.Contains("ui-test.press.suppressed") ||
-           !log.Contains("ui-test.end code=0") || !log.Contains("ui-test.menu.pass") || !log.Contains("ui-test.navigation.pass") || !log.Contains("ui-test.default.palette.pass") || !log.Contains("ui-test.tool.palette.pass") || !log.Contains("ui-test.action.audit.pass")) failed=4;
+           !log.Contains("ui-test.end code=0") || !log.Contains("ui-test.menu.pass") || !log.Contains("ui-test.navigation.pass") || !log.Contains("ui-test.default.palette.pass") || !log.Contains("ui-test.tool.palette.pass") || !log.Contains("ui-test.action.audit.pass") || !log.Contains("ui-test.color-dialog.pass")) failed=4;
         if(log.Contains("test note")) failed=5;
         if(failed==0)
         {

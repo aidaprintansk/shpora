@@ -384,7 +384,7 @@ internal sealed class NavigationButton : Button
 }
 
 // Applies the same close glyph to small, application-owned dialogs.
-// System file, font and colour dialogs are left to Windows.
+// System file and folder dialogs are left to Windows.
 internal static class MinimalDialogChrome
 {
     internal static NavigationButton Attach(Form form)
@@ -433,7 +433,7 @@ internal static class MinimalDialogChrome
 }
 
 /* Font family/style and point size are independent settings. Neither dialog
-   silently adjusts the other property. The OS file/colour dialogs stay native. */
+   silently adjusts the other property. The OS file dialogs stay native. */
 internal sealed class FontChoiceDialog : Form
 {
     readonly ComboBox families=new ComboBox(),styles=new ComboBox();

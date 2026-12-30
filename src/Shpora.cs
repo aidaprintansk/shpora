@@ -846,12 +846,11 @@ public class Sheet : Form
     }
     void PickColor(bool paper)
     {
-        using (ColorDialog dialog = new ColorDialog())
+        using (ShporaColorDialog dialog = new ShporaColorDialog(Color.FromArgb(paper ? data.Paper : data.Ink),BackColor,editor.ForeColor,paper?"Цвет листка":"Цвет шрифта"))
         {
-            dialog.FullOpen = true; dialog.Color = Color.FromArgb(paper ? data.Paper : data.Ink);
             if (dialog.ShowDialog(this) == DialogResult.OK)
             {
-                if (paper) data.Paper = dialog.Color.ToArgb(); else data.Ink = dialog.Color.ToArgb();
+                if (paper) data.Paper = dialog.SelectedColor.ToArgb(); else data.Ink = dialog.SelectedColor.ToArgb();
                 ApplyStyle(); manager.Save();
             }
         }
@@ -959,7 +958,7 @@ class PickerRoundButton : Button
             if(outline||(Swatch&&(Selected||active)))
             {
                 Color stroke=Swatch&&ShporaDesign.Contrast(BackColor,fg)<3? (ShporaDesign.Contrast(BackColor,Color.White)>ShporaDesign.Contrast(BackColor,Color.Black)?Color.White:Color.Black):fg;
-                using(Pen pen=new Pen(Swatch?stroke:ModernSheetMenu.Blend(BackColor,stroke,40),Math.Max(1,dpi)))g.DrawPath(pen,path);
+                using(Pen pen=new Pen(Swatch?stroke:ModernSheetMenu.Blend(BackColor,stroke,40),Swatch&&Selected?Math.Max(2,2*dpi):Math.Max(1,dpi)))g.DrawPath(pen,path);
             }
         }
         Rectangle textBox=new Rectangle(3,0,Math.Max(1,Width-6),Height);
@@ -2785,6 +2784,7 @@ static class Program
         if(!ShporaDesign.SelfTest()) return 21;
 
         if(!PaletteEngine.SelfTest()||!PalettePane.VerifyLayout()) return 24;
+        if(!ShporaColorModel.SelfTest()) return 25;
         if (PickerPane.HexCode(Color.FromArgb(26, 43, 252)) != "#1A2BFC") return 8;
         if (PickerPane.HistoryRows(20, 200, 25) != 3 || PickerPane.HistoryRows(4, 200, 25) != 1 || PickerPane.HistoryRows(0, 100, 25) != 0) return 10;
         if (ExpressionCalculator.Evaluate("2+3*4") != 14m ||

@@ -683,11 +683,10 @@ public sealed class QrPane : Panel
     }
     void Pick(bool background)
     {
-        using(ColorDialog dialog=new ColorDialog())
+        using(ShporaColorDialog dialog=new ShporaColorDialog(Color.FromArgb(background?data.QrPaper:data.QrInk),paper,ink,background?"Фон QR":"Цвет QR"))
         {
-            dialog.FullOpen=true;dialog.Color=Color.FromArgb(background?data.QrPaper:data.QrInk);
             if(dialog.ShowDialog(FindForm())!=DialogResult.OK)return;
-            if(background)data.QrPaper=dialog.Color.ToArgb();else data.QrInk=dialog.Color.ToArgb();
+            if(background)data.QrPaper=dialog.SelectedColor.ToArgb();else data.QrInk=dialog.SelectedColor.ToArgb();
             Changed();
         }
     }

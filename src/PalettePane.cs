@@ -38,21 +38,8 @@ internal static class PaletteEngine
     internal static int Wrap(int i,int count){int n=i%count;return n<0?n+count:n;}
     internal static Color Opaque(int argb){Color c=Color.FromArgb(argb);return Color.FromArgb(c.R,c.G,c.B);}
     static double Clamp(double x,double low,double high){return Math.Max(low,Math.Min(high,x));}
-    static int Channel(double x){return (int)Math.Round(Clamp(x,0,1)*255,MidpointRounding.AwayFromZero);}
-    internal static Color Hsl(double h,double s,double l)
-    {
-        h=((h%360)+360)%360;s=Clamp(s,0,1);l=Clamp(l,0,1);
-        double c=(1-Math.Abs(2*l-1))*s,x=c*(1-Math.Abs((h/60)%2-1)),r=0,g=0,b=0;
-        if(h<60){r=c;g=x;}else if(h<120){r=x;g=c;}else if(h<180){g=c;b=x;}
-        else if(h<240){g=x;b=c;}else if(h<300){r=x;b=c;}else{r=c;b=x;}
-        double m=l-c/2;return Color.FromArgb(Channel(r+m),Channel(g+m),Channel(b+m));
-    }
-    internal static bool TryHex(string text,out Color c)
-    {
-        c=Color.Empty;string s=(text??"").Trim();if(s.StartsWith("#"))s=s.Substring(1);
-        int rgb;if(s.Length!=6||!Int32.TryParse(s,NumberStyles.AllowHexSpecifier,CultureInfo.InvariantCulture,out rgb))return false;
-        c=Color.FromArgb((rgb>>16)&255,(rgb>>8)&255,rgb&255);return true;
-    }
+    internal static Color Hsl(double h,double s,double l){return ShporaColorModel.Hsl(h,s,l);}
+    internal static bool TryHex(string text,out Color c){return ShporaColorModel.ParseHex(text,out c);}
     internal static Color[] Generate(Color input,int harmony)
     {
         Color basis=Color.FromArgb(input.R,input.G,input.B);
@@ -255,8 +242,8 @@ public sealed class PalettePane : Panel
     {data.PaletteBase=Color.FromArgb(value.R,value.G,value.B).ToArgb();RefreshPalette(true);save();}
     void ChooseBase()
     {
-        using(ColorDialog dialog=new ColorDialog{FullOpen=true,Color=PaletteEngine.Opaque(data.PaletteBase)})
-            if(dialog.ShowDialog(FindForm())==DialogResult.OK)SetBase(dialog.Color);
+        using(ShporaColorDialog dialog=new ShporaColorDialog(PaletteEngine.Opaque(data.PaletteBase),BackColor,ForeColor,"Базовый цвет"))
+            if(dialog.ShowDialog(FindForm())==DialogResult.OK)SetBase(dialog.SelectedColor);
     }
     void SyncHex()
     {
