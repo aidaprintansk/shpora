@@ -313,6 +313,12 @@ internal static class UiRegression
                         using(var colorDialog=new ShporaColorDialog(Color.FromArgb(188,206,127),style.Paper,style.Ink,id=="palettes"?"Базовый цвет":id=="qr"?"Цвет QR":"Цвет листка",colorStore))
                             CheckDialogChrome(colorDialog,note,Path.Combine(screenshots,"16-color-dialog-"+id+".png"));
                     }
+                    var paletteStyle=ShporaDesign.Palette("palettes");
+                    using(var colorSets=new ShporaColorDialog(Color.FromArgb(188,206,127),paletteStyle.Paper,paletteStyle.Ink,"Базовый цвет",colorStore))
+                    {
+                        colorSets.SetPage(true);colorSets.SetNumericMode(true);
+                        CheckDialogChrome(colorSets,note,Path.Combine(screenshots,"16-color-dialog-sets.png"));
+                    }
                     ShporaLog.Write("ui-test.color-dialog.pass");
                     using(Form license=ShporaTextDialog.Create("Лицензии","Тестовый текст",note.BackColor,note.MenuInk))
                         CheckDialogChrome(license,note,Path.Combine(screenshots,"15-license.png"));
