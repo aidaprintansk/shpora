@@ -36,7 +36,7 @@ internal static class ShporaDesign
         new ToolStyle("ruler", "Линейка", "planned", "#E3E5E9", "#3C4B55", "M3.5 7H20.5V17H3.5Z M8 7v4 M12 7v6 M16 7v4"),
         new ToolStyle("timer", "Таймер", "planned", "#F3D0C9", "#74332E", "M12 6A7.5 7.5 0 1 0 12 21A7.5 7.5 0 0 0 12 6Z M9.5 3H14.5 M12 9.5v4l3 2"),
         new ToolStyle("text-count", "Счётчик текста", "planned", "#CFE4F1", "#244D65", "M4 5h16 M4 9h12 M4 13h8 M14 16.5h6 M14 19.5h6 M16 14.5v7 M19 14.5v7"),
-        new ToolStyle("clipboard", "Буфер обмена", "planned", "#E7DCD1", "#594133", "M9 5H5V21H19V5H15 M9 3H15V7H9Z M8 11h8 M8 15h8"),
+        new ToolStyle("clipboard", "Буфер обмена", "active", "#E7DCD1", "#594133", "M9 5H5V21H19V5H15 M9 3H15V7H9Z M8 11h8 M8 15h8"),
         new ToolStyle("magnifier", "Экранная лупа", "planned", "#CFE8E1", "#234F49", "M10 3.5A6.5 6.5 0 1 0 10 16.5A6.5 6.5 0 0 0 10 3.5Z M15 15l5.5 5.5 M7 10h6 M10 7v6"),
     };
     static readonly Dictionary<string,string> MicroPaths=new Dictionary<string,string> {

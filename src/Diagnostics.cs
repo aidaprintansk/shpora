@@ -79,6 +79,7 @@ internal static class ShporaLog
         if(d.IsQr)return "qr";
         if(d.IsChecklist)return "checklist";
         if(d.IsDoom)return "doom";
+        if(d.IsClipboard)return "clipboard";
         if(d.IsPalettes)return "palettes";
         if(d.IsPicker)return "picker";
         return d.IsCalculator ? "calculator" : "note";
@@ -176,8 +177,8 @@ internal static class UiRegression
     }
     static void CheckToolDefaults(SheetManager manager,SheetData parent,string screenshots)
     {
-        string[] ids={"calc","picker","qr","list","image","game","palettes"};
-        Action<SheetData>[] create={manager.NewCalculator,manager.NewPicker,manager.NewQr,manager.NewChecklist,manager.NewImageOptimizer,manager.NewDoom,manager.NewPalettes};
+        string[] ids={"calc","picker","qr","list","image","game","palettes","clipboard"};
+        Action<SheetData>[] create={manager.NewCalculator,manager.NewPicker,manager.NewQr,manager.NewChecklist,manager.NewImageOptimizer,manager.NewDoom,manager.NewPalettes,manager.NewClipboard};
         for(int i=0;i<ids.Length;i++)
         {
             int count=manager.Data.Count;
@@ -192,6 +193,16 @@ internal static class UiRegression
             sheet.Refresh();
             CaptureForm(sheet,Path.Combine(screenshots,"12-tool-"+ids[i]+".png"));
             if(ids[i]=="palettes")foreach(Control c in sheet.Controls)if(c is PalettePane){var p=(PalettePane)c;p.SetMode(1);p.SetBase(Color.FromArgb(82,121,154));p.ChangePage(2);sheet.Refresh();CaptureForm(sheet,Path.Combine(screenshots,"12-tool-palettes-generator.png"));}
+            if(ids[i]=="clipboard")
+            {
+                manager.NewClipboard(parent);if(manager.Data.Count!=count+1)throw new IOException("Clipboard singleton");
+                foreach(Control c in sheet.Controls)if(c is ClipboardPane)
+                {
+                    var p=(ClipboardPane)c;p.InjectSample("Макет согласован");p.InjectSample("Тираж 500 шт. · бумага 170 г/м²");p.InjectSample("https://example.invalid/");p.InjectSample("Подготовить PDF к печати");p.SetPreviewRecording(true);
+                    sheet.Refresh();CaptureForm(sheet,Path.Combine(screenshots,"12-tool-clipboard-history.png"));
+                }
+                if(!String.IsNullOrEmpty(data.Text)||!manager.Save())throw new IOException("Clipboard content leaked to note data");
+            }
             sheet.ShowMenuPage("main");
             ModernSheetMenu menu=sheet.CurrentMenu;
             if(menu==null||menu.ActionIcon("Добавить листок")!="add"||
@@ -199,7 +210,8 @@ internal static class UiRegression
                 throw new IOException("Menu action icons: "+ids[i]);
             if((ids[i]=="calc"&&menu.ContainsAction("Копировать результат"))||
                (ids[i]=="picker"&&menu.ContainsAction("Копировать HEX"))||
-               (ids[i]=="palettes"&&(menu.ContainsAction("Копировать палитру")||menu.ContainsAction("Копировать текст"))))
+               (ids[i]=="palettes"&&(menu.ContainsAction("Копировать палитру")||menu.ContainsAction("Копировать текст")))||
+               (ids[i]=="clipboard"&&menu.ContainsAction("Копировать текст")))
                 throw new IOException("Duplicate copy action: "+ids[i]);
             if(ids[i]=="qr"&&menu.ActionIcon("Копировать QR")!="copy")
                 throw new IOException("QR copy action missing");
@@ -213,6 +225,7 @@ internal static class UiRegression
             manager.Open(data);sheet=FindSheet(data);
             if(sheet.BackColor.ToArgb()!=data.Paper||sheet.MenuInk.ToArgb()!=data.Ink)
                 throw new IOException("Custom colour lost: "+ids[i]);
+            if(ids[i]=="clipboard")foreach(Control c in sheet.Controls)if(c is ClipboardPane&&((ClipboardPane)c).HistoryCount!=0)throw new IOException("Clipboard history retained after close");
             sheet.Close();manager.Data.Remove(data);
         }
         if(!manager.Save())throw new IOException("Tool test profile save");
@@ -227,6 +240,8 @@ internal static class UiRegression
         Directory.CreateDirectory(root);
         ShporaLog.UseTestFolder(Path.Combine(root,"logs"));
         ShporaLog.Write("ui-test.begin");
+        if(!ClipboardPane.VerifyNativeCapture())throw new IOException("Clipboard notification or protection test failed");
+        ShporaLog.Write("ui-test.clipboard.native.pass");
         var sample = new List<SheetData> {
             new SheetData { Text="test note", X=40,Y=40,W=300,H=200, Paper=Color.FromArgb(239,236,215).ToArgb(),Ink=Color.FromArgb(51,48,53).ToArgb(),RoundedCorners=true },
             new SheetData { Text="test dark note", RoundedCorners=true,X=380,Y=40,W=376,H=520 },
@@ -342,6 +357,7 @@ internal static class UiRegression
                 if(tick==10)
                 {
                     Require(note,"programs","QR-генератор");
+                    Require(note,"programs","Буфер обмена");
                     if(note.CurrentMenu.ContainsAction("Калькулятор полиграфиста"))throw new IOException("Disabled press launcher exposed");
                     if(!note.CurrentMenu.ContainsAction("DOOM")||!note.CurrentMenu.ContainsAction("QR-генератор"))
                         throw new IOException("Missing program");
@@ -411,7 +427,7 @@ internal static class UiRegression
            !log.Contains("update.manual.check.failed") || !log.Contains("ui-test.update.startup.pass") || !log.Contains("ui-test.update.manual.pass") ||
            !log.Contains("save.ok") || log.Contains("sheet.open kind=press") ||
            !log.Contains("ui-test.idle ticks=22 press.visible=False") || !log.Contains("ui-test.press.suppressed") ||
-           !log.Contains("ui-test.end code=0") || !log.Contains("ui-test.menu.pass") || !log.Contains("ui-test.navigation.pass") || !log.Contains("ui-test.default.palette.pass") || !log.Contains("ui-test.tool.palette.pass") || !log.Contains("ui-test.action.audit.pass") || !log.Contains("ui-test.color-dialog.pass")) failed=4;
+           !log.Contains("ui-test.end code=0") || !log.Contains("ui-test.menu.pass") || !log.Contains("ui-test.navigation.pass") || !log.Contains("ui-test.default.palette.pass") || !log.Contains("ui-test.tool.palette.pass") || !log.Contains("ui-test.action.audit.pass") || !log.Contains("ui-test.color-dialog.pass") || !log.Contains("ui-test.clipboard.native.pass")) failed=4;
         if(log.Contains("test note")) failed=5;
         if(failed==0)
         {
